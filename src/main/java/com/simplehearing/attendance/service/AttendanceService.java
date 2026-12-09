@@ -368,6 +368,17 @@ public class AttendanceService {
         }).toList();
     }
 
+    // ── Live face-match preview (before an actual check-in/verify is submitted) ───
+
+    /** Compares a captured face with the caller's enrolled one so the screen can show the result before they press Check In. Records nothing. */
+    @Transactional(readOnly = true)
+    public com.simplehearing.attendance.dto.FaceCheckResponse previewFace(List<Double> descriptor, UserPrincipal principal) {
+        User user = userRepository.findById(principal.getId()).orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        boolean enrolled = user.getFaceDescriptor() != null;
+        FaceMatch m = matchFace(descriptor, user);
+        return new com.simplehearing.attendance.dto.FaceCheckResponse(m.matched(), enrolled, m.distance());
+    }
+
     // ── Face enrollment ───────────────────────────────────────────────────────
 
     /** Saves one or several face samples for the caller; matching later uses the closest of them. */

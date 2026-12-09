@@ -118,6 +118,15 @@ public class AttendanceController {
         return ResponseEntity.ok(ApiResponse.success(null));
     }
 
+    @Operation(summary = "Does this captured face match the caller's enrolled one? A preview shown before check-in — nothing is recorded")
+    @PostMapping("/face-check")
+    @PreAuthorize("hasAnyRole('BUSINESS_OWNER', 'CLINIC_HEAD', 'THERAPIST', 'PATIENT', 'OFFICE_ADMIN')")
+    public ResponseEntity<ApiResponse<com.simplehearing.attendance.dto.FaceCheckResponse>> faceCheck(
+            @Valid @RequestBody com.simplehearing.attendance.dto.FaceCheckRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.success(attendanceService.previewFace(request.faceDescriptor(), principal)));
+    }
+
     @Operation(summary = "Review a face-override check-in (approve or reject) — Business Owner only")
     @PatchMapping("/{id}/review-override")
     @PreAuthorize("hasRole('BUSINESS_OWNER')")
