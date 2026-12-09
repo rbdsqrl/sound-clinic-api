@@ -12,5 +12,7 @@ public interface LeaveAllocationRepository extends JpaRepository<LeaveAllocation
 
     List<LeaveAllocation> findByOrgIdAndLeaveYearAndUserIdIn(UUID orgId, int leaveYear, Collection<UUID> userIds);
 
+    List<LeaveAllocation> findByOrgIdAndLeaveYearBetweenAndUserIdIn(UUID orgId, int fromYear, int toYear, Collection<UUID> userIds);
+
     Optional<LeaveAllocation> findByUserIdAndCategoryIdAndLeaveYear(UUID userId, UUID categoryId, int leaveYear);
 }

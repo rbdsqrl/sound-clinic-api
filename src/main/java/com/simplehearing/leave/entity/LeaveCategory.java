@@ -1,5 +1,6 @@
 package com.simplehearing.leave.entity;
 
+import com.simplehearing.leave.enums.LeaveValidity;
 import jakarta.persistence.*;
 import org.hibernate.annotations.CreationTimestamp;
 
@@ -25,6 +26,15 @@ public class LeaveCategory {
     @Column(name = "annual_days")
     private Integer annualDays;
 
+    /** What happens to unused days — they expire with the leave year, carry over, or renew on their own cycle. */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private LeaveValidity validity = LeaveValidity.CYCLE_END;
+
+    /** For CUSTOM_CYCLE: how many months one cycle lasts (anchored to the leave year start). */
+    @Column(name = "cycle_months")
+    private Integer cycleMonths;
+
     @Column(name = "is_active", nullable = false)
     private boolean isActive = true;
 
@@ -41,6 +51,10 @@ public class LeaveCategory {
     public void setName(String v)             { this.name = v; }
     public Integer getAnnualDays()            { return annualDays; }
     public void setAnnualDays(Integer v)      { this.annualDays = v; }
+    public LeaveValidity getValidity()        { return validity; }
+    public void setValidity(LeaveValidity v)  { this.validity = v; }
+    public Integer getCycleMonths()           { return cycleMonths; }
+    public void setCycleMonths(Integer v)     { this.cycleMonths = v; }
     public boolean isActive()                 { return isActive; }
     public void setActive(boolean v)          { this.isActive = v; }
     public Instant getCreatedAt()             { return createdAt; }

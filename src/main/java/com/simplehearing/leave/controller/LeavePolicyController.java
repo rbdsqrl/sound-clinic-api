@@ -11,6 +11,7 @@ import com.simplehearing.leave.entity.LeaveCategory;
 import com.simplehearing.leave.entity.LeaveCategoryRole;
 import com.simplehearing.leave.repository.LeaveCategoryRoleRepository;
 import com.simplehearing.leave.enums.LeaveStatus;
+import com.simplehearing.leave.enums.LeaveValidity;
 import com.simplehearing.leave.repository.LeaveAllocationRepository;
 import com.simplehearing.leave.repository.LeaveCategoryRepository;
 import com.simplehearing.leave.repository.LeaveRepository;
@@ -70,11 +71,26 @@ public class LeavePolicyController {
 
     private CategoryResponse toResponse(LeaveCategory c, Map<UUID, Map<Role, LeaveCategoryRole>> rules, boolean withRules) {
         return new CategoryResponse(c.getId(), c.getName(), c.getAnnualDays(), c.isActive(),
-                withRules ? rulesOf(rules.get(c.getId())) : List.of());
+                withRules ? rulesOf(rules.get(c.getId())) : List.of(), c.getValidity(), c.getCycleMonths());
     }
 
     private CategoryResponse toResponse(LeaveCategory c) {
         return toResponse(c, policy.roleRules(c.getOrgId()), true);
+    }
+
+    /** Applies a validity choice to a category: a custom cycle needs its length; any other choice clears it. */
+    private static void applyValidity(LeaveCategory c, LeaveValidity validity, Integer cycleMonths) {
+        LeaveValidity v = validity != null ? validity : c.getValidity();
+        if (v == LeaveValidity.CUSTOM_CYCLE) {
+            Integer months = cycleMonths != null ? cycleMonths : c.getCycleMonths();
+            if (months == null || months < 1 || months > 24) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "Enter how many months one cycle lasts (1–24)");
+            }
+            c.setCycleMonths(months);
+        } else {
+            c.setCycleMonths(null);
+        }
+        c.setValidity(v);
     }
 
     // ── Categories ───────────────────────────────────────────────────────────
@@ -108,6 +124,7 @@ public class LeavePolicyController {
         c.setOrgId(principal.getOrgId());
         c.setName(name);
         c.setAnnualDays(body.annualDays());
+        applyValidity(c, body.validity(), body.cycleMonths());
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(toResponse(categoryRepository.save(c))));
     }
 
@@ -129,7 +146,22 @@ public class LeavePolicyController {
         if (Boolean.TRUE.equals(body.clearAnnualDays())) c.setAnnualDays(null);
         else if (body.annualDays() != null) c.setAnnualDays(body.annualDays());
         if (body.active() != null) c.setActive(body.active());
+        if (body.validity() != null || body.cycleMonths() != null) applyValidity(c, body.validity(), body.cycleMonths());
         return ResponseEntity.ok(ApiResponse.success(toResponse(categoryRepository.save(c))));
+    }
+
+    @Operation(summary = "Delete a leave category — only once it has been deactivated",
+               description = "Allocations and role rules for it go with it. Leave already taken keeps its dates but no longer shows a type.")
+    @DeleteMapping("/categories/{id}")
+    @PreAuthorize("hasAnyRole('BUSINESS_OWNER', 'CLINIC_HEAD', 'OFFICE_ADMIN')")
+    public ResponseEntity<ApiResponse<Void>> deleteCategory(@PathVariable UUID id, @AuthenticationPrincipal UserPrincipal principal) {
+        LeaveCategory c = categoryRepository.findByIdAndOrgId(id, principal.getOrgId())
+                .orElseThrow(() -> new ResourceNotFoundException("Leave category not found"));
+        if (c.isActive()) {
+            throw new ApiException(HttpStatus.CONFLICT, "Deactivate this leave type before deleting it");
+        }
+        categoryRepository.delete(c);   // DB cascades its allocations and role rules, and clears it from past leaves
+        return ResponseEntity.ok(ApiResponse.success(null));
     }
 
     @Operation(summary = "Switch a leave category on or off for a role, and optionally give that role its own working days per year")
