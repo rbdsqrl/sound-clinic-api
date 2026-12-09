@@ -8,6 +8,8 @@ import com.simplehearing.leave.dto.LeavePolicyDtos.*;
 import com.simplehearing.leave.entity.Leave;
 import com.simplehearing.leave.entity.LeaveAllocation;
 import com.simplehearing.leave.entity.LeaveCategory;
+import com.simplehearing.leave.entity.LeaveCategoryRole;
+import com.simplehearing.leave.repository.LeaveCategoryRoleRepository;
 import com.simplehearing.leave.enums.LeaveStatus;
 import com.simplehearing.leave.repository.LeaveAllocationRepository;
 import com.simplehearing.leave.repository.LeaveCategoryRepository;
@@ -40,24 +42,39 @@ public class LeavePolicyController {
 
     private final LeavePolicyService policy;
     private final LeaveCategoryRepository categoryRepository;
+    private final LeaveCategoryRoleRepository roleRuleRepository;
     private final LeaveAllocationRepository allocationRepository;
     private final LeaveRepository leaveRepository;
     private final OrganisationRepository organisationRepository;
     private final UserRepository userRepository;
 
-    public LeavePolicyController(LeavePolicyService policy, LeaveCategoryRepository categoryRepository,
+    public LeavePolicyController(LeavePolicyService policy, LeaveCategoryRepository categoryRepository, LeaveCategoryRoleRepository roleRuleRepository,
                                  LeaveAllocationRepository allocationRepository, LeaveRepository leaveRepository,
                                  OrganisationRepository organisationRepository, UserRepository userRepository) {
         this.policy = policy;
         this.categoryRepository = categoryRepository;
+        this.roleRuleRepository = roleRuleRepository;
         this.allocationRepository = allocationRepository;
         this.leaveRepository = leaveRepository;
         this.organisationRepository = organisationRepository;
         this.userRepository = userRepository;
     }
 
-    private static CategoryResponse toResponse(LeaveCategory c) {
-        return new CategoryResponse(c.getId(), c.getName(), c.getAnnualDays(), c.isActive());
+    /** Every staff role's rule for the category — enabled with a null (= default) allowance when never customised. */
+    private static List<RoleRule> rulesOf(Map<Role, LeaveCategoryRole> stored) {
+        return STAFF_ROLES.stream().map(r -> {
+            LeaveCategoryRole x = stored == null ? null : stored.get(r);
+            return new RoleRule(r, x == null || x.isEnabled(), x == null ? null : x.getAnnualDays());
+        }).toList();
+    }
+
+    private CategoryResponse toResponse(LeaveCategory c, Map<UUID, Map<Role, LeaveCategoryRole>> rules, boolean withRules) {
+        return new CategoryResponse(c.getId(), c.getName(), c.getAnnualDays(), c.isActive(),
+                withRules ? rulesOf(rules.get(c.getId())) : List.of());
+    }
+
+    private CategoryResponse toResponse(LeaveCategory c) {
+        return toResponse(c, policy.roleRules(c.getOrgId()), true);
     }
 
     // ── Categories ───────────────────────────────────────────────────────────
@@ -69,10 +86,13 @@ public class LeavePolicyController {
             @RequestParam(defaultValue = "false") boolean all,
             @AuthenticationPrincipal UserPrincipal principal) {
         boolean admin = principal.getActiveRole() != Role.THERAPIST;
-        List<LeaveCategory> list = (all && admin)
+        boolean fullView = all && admin;
+        // The admin view lists everything with its per-role rules; anyone else sees only what their own role may use.
+        List<LeaveCategory> list = fullView
                 ? categoryRepository.findByOrgIdOrderByNameAsc(principal.getOrgId())
-                : categoryRepository.findByOrgIdAndIsActiveTrueOrderByNameAsc(principal.getOrgId());
-        return ResponseEntity.ok(ApiResponse.success(list.stream().map(LeavePolicyController::toResponse).toList()));
+                : policy.activeCategoriesForRole(principal.getOrgId(), principal.getUser().getRole());
+        Map<UUID, Map<Role, LeaveCategoryRole>> rules = policy.roleRules(principal.getOrgId());
+        return ResponseEntity.ok(ApiResponse.success(list.stream().map(c -> toResponse(c, rules, fullView)).toList()));
     }
 
     @Operation(summary = "Add a leave category")
@@ -110,6 +130,33 @@ public class LeavePolicyController {
         else if (body.annualDays() != null) c.setAnnualDays(body.annualDays());
         if (body.active() != null) c.setActive(body.active());
         return ResponseEntity.ok(ApiResponse.success(toResponse(categoryRepository.save(c))));
+    }
+
+    @Operation(summary = "Switch a leave category on or off for a role, and optionally give that role its own working days per year")
+    @PutMapping("/categories/{id}/roles")
+    @PreAuthorize("hasAnyRole('BUSINESS_OWNER', 'CLINIC_HEAD', 'OFFICE_ADMIN')")
+    public ResponseEntity<ApiResponse<CategoryResponse>> updateRoleRules(
+            @PathVariable UUID id, @Valid @RequestBody UpdateRoleRulesRequest body, @AuthenticationPrincipal UserPrincipal principal) {
+        LeaveCategory c = categoryRepository.findByIdAndOrgId(id, principal.getOrgId())
+                .orElseThrow(() -> new ResourceNotFoundException("Leave category not found"));
+        for (RoleRule rule : body.rules()) {
+            if (!STAFF_ROLES.contains(rule.role())) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, rule.role() + " can't apply for leave");
+            }
+            Optional<LeaveCategoryRole> existing = roleRuleRepository.findByCategoryIdAndRole(c.getId(), rule.role());
+            if (rule.enabled() && rule.annualDays() == null) {
+                existing.ifPresent(roleRuleRepository::delete);   // back to "enabled, category default" — no row needed
+                continue;
+            }
+            LeaveCategoryRole row = existing.orElseGet(LeaveCategoryRole::new);
+            row.setOrgId(principal.getOrgId());
+            row.setCategoryId(c.getId());
+            row.setRole(rule.role());
+            row.setEnabled(rule.enabled());
+            row.setAnnualDays(rule.annualDays());
+            roleRuleRepository.save(row);
+        }
+        return ResponseEntity.ok(ApiResponse.success(toResponse(c)));
     }
 
     // ── Leave year setting ───────────────────────────────────────────────────

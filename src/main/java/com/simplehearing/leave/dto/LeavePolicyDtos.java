@@ -1,5 +1,7 @@
 package com.simplehearing.leave.dto;
 
+import com.simplehearing.user.enums.Role;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -14,7 +16,17 @@ import java.util.UUID;
 public final class LeavePolicyDtos {
     private LeavePolicyDtos() {}
 
-    public record CategoryResponse(UUID id, String name, Integer annualDays, boolean active) {}
+    /**
+     * @param role        a staff role
+     * @param enabled     false = people in this role can't use the category
+     * @param annualDays  this role's own working days per year; null = the category's default
+     */
+    public record RoleRule(@NotNull Role role, boolean enabled, @Min(0) @Max(366) Integer annualDays) {}
+
+    /** {@code roleRules} lists every staff role (enabled with a null allowance when never customised) — empty for a non-admin caller. */
+    public record CategoryResponse(UUID id, String name, Integer annualDays, boolean active, List<RoleRule> roleRules) {}
+
+    public record UpdateRoleRulesRequest(@NotNull @Valid List<RoleRule> rules) {}
 
     public record CreateCategoryRequest(
             @NotBlank @Size(max = 80) String name,

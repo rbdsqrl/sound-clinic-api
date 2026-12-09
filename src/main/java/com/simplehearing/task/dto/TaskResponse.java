@@ -24,7 +24,10 @@ public record TaskResponse(
         int attachmentCount,
         Instant createdAt,
         Instant updatedAt,
-        Instant completedAt
+        Instant completedAt,
+        UUID recurrenceId,
+        /** The repeat rule when this task is part of a repeating series; null for a one-off task. */
+        RecurrenceInfo recurrence
 ) {
     public record AssigneeInfo(UUID id, String firstName, String lastName) {}
 }

@@ -425,3 +425,9 @@ databaseChangeLog:
   - include:
       file: db/changelog/migrations/142-push-subscriptions.sql
       relativeToChangelogFile: false
+  - include:
+      file: db/changelog/migrations/143-leave-category-roles.sql
+      relativeToChangelogFile: false
+  - include:
+      file: db/changelog/migrations/144-task-recurrence.sql
+      relativeToChangelogFile: false

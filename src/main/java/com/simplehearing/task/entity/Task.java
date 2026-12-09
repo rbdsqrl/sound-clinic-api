@@ -41,6 +41,10 @@ public class Task {
     @Column(nullable = false, length = 20)
     private TaskStatus status = TaskStatus.OPEN;
 
+    /** The repeating series this task is an occurrence of — null for a one-off task. */
+    @Column(name = "recurrence_id")
+    private UUID recurrenceId;
+
     @Column(name = "completed_at")
     private Instant completedAt;
 
@@ -67,6 +71,8 @@ public class Task {
     public void setPriority(TaskPriority p)    { this.priority = p; }
     public TaskStatus getStatus()              { return status; }
     public void setStatus(TaskStatus status)   { this.status = status; }
+    public UUID getRecurrenceId()              { return recurrenceId; }
+    public void setRecurrenceId(UUID id)       { this.recurrenceId = id; }
     public Instant getCompletedAt()            { return completedAt; }
     public void setCompletedAt(Instant t)      { this.completedAt = t; }
     public Instant getCreatedAt()              { return createdAt; }

@@ -14,6 +14,9 @@ import com.simplehearing.task.entity.TaskAssignee;
 import com.simplehearing.task.entity.TaskAttachment;
 import com.simplehearing.task.entity.TaskComment;
 import com.simplehearing.task.entity.TaskLog;
+import com.simplehearing.task.entity.TaskRecurrence;
+import com.simplehearing.task.repository.TaskRecurrenceRepository;
+import com.simplehearing.task.service.TaskRecurrenceService;
 import com.simplehearing.task.enums.TaskLogType;
 import com.simplehearing.task.enums.TaskPriority;
 import com.simplehearing.task.enums.TaskStatus;
@@ -60,6 +63,8 @@ public class TaskController {
     private final StorageService storageService;
     private final EmailService emailService;
     private final OrganisationRepository organisationRepository;
+    private final TaskRecurrenceService recurrenceService;
+    private final TaskRecurrenceRepository recurrenceRepository;
 
     public TaskController(TaskRepository taskRepository,
                           TaskAssigneeRepository assigneeRepository,
@@ -69,7 +74,9 @@ public class TaskController {
                           UserRepository userRepository,
                           StorageService storageService,
                           EmailService emailService,
-                          OrganisationRepository organisationRepository) {
+                          OrganisationRepository organisationRepository,
+                          TaskRecurrenceService recurrenceService,
+                          TaskRecurrenceRepository recurrenceRepository) {
         this.taskRepository        = taskRepository;
         this.assigneeRepository    = assigneeRepository;
         this.commentRepository     = commentRepository;
@@ -79,6 +86,8 @@ public class TaskController {
         this.storageService        = storageService;
         this.emailService          = emailService;
         this.organisationRepository = organisationRepository;
+        this.recurrenceService     = recurrenceService;
+        this.recurrenceRepository  = recurrenceRepository;
     }
 
     // ── List tasks ─────────────────────────────────────────────────────────────
@@ -143,6 +152,11 @@ public class TaskController {
         task.setAssignedBy(principal.getId());
         task.setDueDate(req.dueDate());
         if (req.priority() != null) task.setPriority(req.priority());
+
+        // A repeating task: validate and save the series first (so bad input leaves nothing behind); this task is its first occurrence.
+        if (req.recurrence() != null) {
+            task.setRecurrenceId(recurrenceService.createSeries(req.recurrence(), task, req.assignedTo()).getId());
+        }
 
         Task saved = taskRepository.save(task);
 
@@ -314,6 +328,24 @@ public class TaskController {
                 .forEach(a -> storageService.delete(a.getFileUrl()));
         taskRepository.delete(task);
         return ResponseEntity.ok(ApiResponse.success(null));
+    }
+
+    // ── Stop a repeating task ──────────────────────────────────────────────────
+
+    @Operation(summary = "Stop a task repeating",
+               description = "No further occurrences are created; tasks already created stay. Managers, or whoever raised the task.")
+    @DeleteMapping("/{id}/recurrence")
+    @PreAuthorize("hasAnyRole('BUSINESS_OWNER', 'CLINIC_HEAD', 'THERAPIST', 'OFFICE_ADMIN')")
+    public ResponseEntity<ApiResponse<TaskResponse>> stopRecurrence(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+
+        Task task = findManageable(id, principal);
+        if (task.getRecurrenceId() == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "This task doesn't repeat");
+        }
+        recurrenceService.stop(task.getRecurrenceId());
+        return ResponseEntity.ok(ApiResponse.success(enrich(List.of(task)).get(0)));
     }
 
     // ── List task logs ─────────────────────────────────────────────────────────
@@ -578,6 +610,10 @@ public class TaskController {
         Map<UUID, Long> attachmentCounts = attachmentRepository.countByTaskIdIn(taskIds).stream()
                 .collect(Collectors.toMap(r -> r.getTaskId(), r -> r.getCnt()));
 
+        Map<UUID, TaskRecurrence> recurrences = recurrenceRepository.findAllById(
+                tasks.stream().map(Task::getRecurrenceId).filter(Objects::nonNull).collect(Collectors.toSet())).stream()
+                .collect(Collectors.toMap(TaskRecurrence::getId, r -> r));
+
         return tasks.stream().map(t -> {
             List<TaskResponse.AssigneeInfo> assignees = assigneesByTask
                     .getOrDefault(t.getId(), List.of())
@@ -602,7 +638,10 @@ public class TaskController {
                     commentCounts.getOrDefault(t.getId(), 0L).intValue(),
                     attachmentCounts.getOrDefault(t.getId(), 0L).intValue(),
                     t.getCreatedAt(), t.getUpdatedAt(),
-                    t.getCompletedAt());
+                    t.getCompletedAt(),
+                    t.getRecurrenceId(),
+                    t.getRecurrenceId() == null || !recurrences.containsKey(t.getRecurrenceId())
+                            ? null : RecurrenceInfo.from(recurrences.get(t.getRecurrenceId())));
         }).toList();
     }
 

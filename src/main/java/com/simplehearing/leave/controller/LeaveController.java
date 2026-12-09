@@ -82,7 +82,13 @@ public class LeaveController {
             if (request.categoryId() == null) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "Choose a leave type");
             }
-            var category = categories.stream().filter(c -> c.getId().equals(request.categoryId())).findFirst()
+            // Only the types switched on for the caller's role can be chosen.
+            var allowed = leavePolicy.activeCategoriesForRole(principal.getOrgId(), principal.getUser().getRole());
+            if (allowed.isEmpty()) {
+                throw new ApiException(HttpStatus.BAD_REQUEST,
+                        "No leave types are available for your role — please contact your administrator");
+            }
+            var category = allowed.stream().filter(c -> c.getId().equals(request.categoryId())).findFirst()
                     .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "That leave type isn't available"));
             if (leavePolicy.workingDays(principal.getOrgId(), request.leaveDate(), endDate) == 0) {
                 throw new ApiException(HttpStatus.BAD_REQUEST,

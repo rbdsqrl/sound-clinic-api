@@ -14,5 +14,7 @@ public record CreateTaskRequest(
         String description,
         @NotNull @NotEmpty List<UUID> assignedTo,
         LocalDate dueDate,
-        TaskPriority priority
+        TaskPriority priority,
+        /** Optional — makes this a repeating task; {@code dueDate} is then required and is the first occurrence. */
+        @jakarta.validation.Valid RecurrenceRequest recurrence
 ) {}

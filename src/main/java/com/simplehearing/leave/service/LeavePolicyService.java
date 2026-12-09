@@ -8,6 +8,11 @@ import com.simplehearing.leave.dto.LeaveResponse;
 import com.simplehearing.leave.entity.Leave;
 import com.simplehearing.leave.entity.LeaveAllocation;
 import com.simplehearing.leave.entity.LeaveCategory;
+import com.simplehearing.leave.entity.LeaveCategoryRole;
+import com.simplehearing.leave.repository.LeaveCategoryRoleRepository;
+import com.simplehearing.user.entity.User;
+import com.simplehearing.user.enums.Role;
+import com.simplehearing.user.repository.UserRepository;
 import com.simplehearing.leave.enums.LeaveStatus;
 import com.simplehearing.leave.repository.LeaveAllocationRepository;
 import com.simplehearing.leave.repository.LeaveCategoryRepository;
@@ -35,15 +40,20 @@ public class LeavePolicyService {
     private final LeaveRepository leaveRepository;
     private final OrganisationRepository organisationRepository;
     private final PublicHolidayRepository holidayRepository;
+    private final LeaveCategoryRoleRepository roleRuleRepository;
+    private final UserRepository userRepository;
 
     public LeavePolicyService(LeaveCategoryRepository categoryRepository, LeaveAllocationRepository allocationRepository,
                               LeaveRepository leaveRepository, OrganisationRepository organisationRepository,
-                              PublicHolidayRepository holidayRepository) {
+                              PublicHolidayRepository holidayRepository,
+                              LeaveCategoryRoleRepository roleRuleRepository, UserRepository userRepository) {
         this.categoryRepository = categoryRepository;
         this.allocationRepository = allocationRepository;
         this.leaveRepository = leaveRepository;
         this.organisationRepository = organisationRepository;
         this.holidayRepository = holidayRepository;
+        this.roleRuleRepository = roleRuleRepository;
+        this.userRepository = userRepository;
     }
 
     // ── Leave year ───────────────────────────────────────────────────────────
@@ -90,6 +100,26 @@ public class LeavePolicyService {
         return categoryRepository.findByOrgIdAndIsActiveTrueOrderByNameAsc(orgId);
     }
 
+    /** category -> role -> rule, for the whole organisation. A missing entry means enabled with the default allowance. */
+    public Map<UUID, Map<Role, LeaveCategoryRole>> roleRules(UUID orgId) {
+        Map<UUID, Map<Role, LeaveCategoryRole>> out = new HashMap<>();
+        for (LeaveCategoryRole r : roleRuleRepository.findByOrgId(orgId)) {
+            out.computeIfAbsent(r.getCategoryId(), k -> new EnumMap<>(Role.class)).put(r.getRole(), r);
+        }
+        return out;
+    }
+
+    private static boolean enabledFor(Map<UUID, Map<Role, LeaveCategoryRole>> rules, UUID categoryId, Role role) {
+        LeaveCategoryRole r = rules.getOrDefault(categoryId, Map.of()).get(role);
+        return r == null || r.isEnabled();
+    }
+
+    /** The active categories people in {@code role} may use — those not switched off for that role. */
+    public List<LeaveCategory> activeCategoriesForRole(UUID orgId, Role role) {
+        Map<UUID, Map<Role, LeaveCategoryRole>> rules = roleRules(orgId);
+        return activeCategories(orgId).stream().filter(c -> enabledFor(rules, c.getId(), role)).toList();
+    }
+
     // ── Balances ─────────────────────────────────────────────────────────────
 
     public Map<UUID, List<Balance>> balances(UUID orgId, Collection<UUID> userIds, int year) {
@@ -97,6 +127,9 @@ public class LeavePolicyService {
         if (userIds.isEmpty()) return out;
 
         List<LeaveCategory> categories = activeCategories(orgId);
+        Map<UUID, Map<Role, LeaveCategoryRole>> rules = roleRules(orgId);
+        Map<UUID, Role> roleOf = userRepository.findAllById(userIds).stream()
+                .collect(Collectors.toMap(User::getId, User::getRole));
         LocalDate start = yearStart(orgId, year), end = yearEnd(orgId, year);
         Set<DayOfWeek> off = org(orgId).getWeeklyOffDays();
         Set<LocalDate> holidays = holidayDates(orgId, start, end);
@@ -118,10 +151,15 @@ public class LeavePolicyService {
 
         for (UUID userId : userIds) {
             List<Balance> list = new ArrayList<>();
+            Role role = roleOf.get(userId);
             for (LeaveCategory c : categories) {
+                if (role != null && !enabledFor(rules, c.getId(), role)) continue;   // switched off for this person's role
                 String key = userId + "|" + c.getId();
                 Integer custom = overrides.get(key);
-                Integer allocated = custom != null ? custom : c.getAnnualDays();
+                LeaveCategoryRole rule = role == null ? null : rules.getOrDefault(c.getId(), Map.of()).get(role);
+                // A person's own allocation wins, then their role's, then the category default.
+                Integer allocated = custom != null ? custom
+                        : (rule != null && rule.getAnnualDays() != null ? rule.getAnnualDays() : c.getAnnualDays());
                 int[] u = usage.getOrDefault(key, new int[2]);
                 list.add(new Balance(c.getId(), c.getName(), allocated, u[0], u[1],
                         allocated == null ? null : allocated - u[0] - u[1], custom != null));
