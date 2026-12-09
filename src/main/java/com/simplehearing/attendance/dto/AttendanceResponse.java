@@ -21,6 +21,8 @@ public record AttendanceResponse(
         Instant checkOutTime,
         boolean geoVerified,
         boolean faceVerified,
+        /** Distance between the submitted and enrolled face (smaller = closer); null when no face was checked. */
+        Double faceDistance,
         boolean faceOverride,
         Boolean overrideApproved,
         String overrideReviewedByName,
@@ -55,6 +57,7 @@ public record AttendanceResponse(
                 a.getCheckOutTime(),
                 a.isGeoVerified(),
                 a.isFaceVerified(),
+                a.getFaceDistance(),
                 a.isFaceOverride(),
                 a.getOverrideApproved(),
                 overrideReviewedByName,

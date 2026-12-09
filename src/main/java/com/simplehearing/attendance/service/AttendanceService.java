@@ -1,6 +1,8 @@
 package com.simplehearing.attendance.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplehearing.attendance.dto.AttendanceEditResponse;
 import com.simplehearing.attendance.dto.AttendanceResponse;
@@ -49,8 +51,12 @@ import java.util.stream.Collectors;
 @Transactional
 public class AttendanceService {
 
-    private static final double FACE_MATCH_THRESHOLD = 0.6;
+    /** Euclidean distance below which two faces count as the same person (face-api's usual 0.6); tune via app.face.match-threshold. */
+    @org.springframework.beans.factory.annotation.Value("${app.face.match-threshold:0.6}")
+    private double faceMatchThreshold = 0.6;
+    private static final Logger log = LoggerFactory.getLogger(AttendanceService.class);
     private static final double EARTH_RADIUS_METERS  = 6_371_000.0;
+    private static final int FACE_DESCRIPTOR_SIZE = 128;
 
     private final AttendanceRepository   attendanceRepository;
     private final ClinicRepository       clinicRepository;
@@ -88,13 +94,16 @@ public class AttendanceService {
         User currentUser = principal.getUser();
 
         boolean faceVerified = false;
+        Double faceDistance = null;
         boolean faceOverride = false;
 
         if (currentUser.getFaceDescriptor() != null) {
             if (request.faceDescriptor() == null || request.faceDescriptor().isEmpty()) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "Face verification is required for check-in");
             }
-            faceVerified = verifyFace(request.faceDescriptor(), currentUser);
+            FaceMatch match = matchFace(request.faceDescriptor(), currentUser);
+            faceVerified = match.matched();
+            faceDistance = match.distance();
             if (!faceVerified) {
                 if (!request.forceCheckIn()) {
                     throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "FACE_MISMATCH");
@@ -130,6 +139,7 @@ public class AttendanceService {
         GeoFenceTarget geoFenceTarget = resolveGeoFenceTarget(principal, clinic, request.atOrganisation());
         attendance.setGeoVerified(verifyGeoFence(request.latitude(), request.longitude(), geoFenceTarget));
         attendance.setFaceVerified(faceVerified);
+        attendance.setFaceDistance(faceDistance);
         attendance.setFaceOverride(faceOverride);
         attendance.setStatus(AttendanceStatus.CHECKED_IN);
 
@@ -179,7 +189,9 @@ public class AttendanceService {
         attendance.setStatus(AttendanceStatus.CHECKED_OUT);
 
         if (!attendance.isFaceVerified() && request.faceDescriptor() != null) {
-            attendance.setFaceVerified(verifyFace(request.faceDescriptor(), principal.getUser()));
+            FaceMatch match = matchFace(request.faceDescriptor(), principal.getUser());
+            attendance.setFaceVerified(match.matched());
+            if (match.distance() != null) attendance.setFaceDistance(match.distance());
         }
 
         Attendance saved = attendanceRepository.save(attendance);
@@ -224,7 +236,9 @@ public class AttendanceService {
             attendance.setGeoVerified(verifyGeoFence(request.latitude(), request.longitude(), geoFenceTarget));
         }
         if (request.faceDescriptor() != null && !request.faceDescriptor().isEmpty()) {
-            attendance.setFaceVerified(verifyFace(request.faceDescriptor(), principal.getUser()));
+            FaceMatch match = matchFace(request.faceDescriptor(), principal.getUser());
+            attendance.setFaceVerified(match.matched());
+            if (match.distance() != null) attendance.setFaceDistance(match.distance());
         }
 
         Attendance saved = attendanceRepository.save(attendance);
@@ -356,12 +370,19 @@ public class AttendanceService {
 
     // ── Face enrollment ───────────────────────────────────────────────────────
 
-    public void enrollFace(List<Double> descriptor, UserPrincipal principal) {
+    /** Saves one or several face samples for the caller; matching later uses the closest of them. */
+    public void enrollFace(List<List<Double>> samples, UserPrincipal principal) {
+        if (samples == null || samples.isEmpty() || samples.stream().anyMatch(d -> d == null || d.size() != FACE_DESCRIPTOR_SIZE)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "A face sample was not valid — please try again");
+        }
         try {
             User user = userRepository.findById(principal.getId())
                     .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-            user.setFaceDescriptor(objectMapper.writeValueAsString(descriptor));
+            user.setFaceDescriptor(objectMapper.writeValueAsString(samples));
             userRepository.save(user);
+            log.info("Face enrolled for user {} with {} sample(s)", user.getId(), samples.size());
+        } catch (ResourceNotFoundException e) {
+            throw e;
         } catch (Exception e) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to save face descriptor");
         }
@@ -484,21 +505,38 @@ public class AttendanceService {
         return EARTH_RADIUS_METERS * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     }
 
-    private boolean verifyFace(List<Double> submitted, User user) {
-        if (submitted == null || submitted.isEmpty()) return false;
-        if (user.getFaceDescriptor() == null) return false;
+    /** Outcome of comparing a submitted face with the enrolled ones: whether it matched, and the closest distance found (null if nothing to compare). */
+    private record FaceMatch(boolean matched, Double distance) {}
+
+    private FaceMatch matchFace(List<Double> submitted, User user) {
+        if (submitted == null || submitted.isEmpty() || user.getFaceDescriptor() == null) return new FaceMatch(false, null);
         try {
-            List<Double> stored = objectMapper.readValue(
-                    user.getFaceDescriptor(), new TypeReference<List<Double>>() {});
-            if (stored.size() != submitted.size()) return false;
-            double sum = 0;
-            for (int i = 0; i < stored.size(); i++) {
-                double diff = stored.get(i) - submitted.get(i);
-                sum += diff * diff;
+            // Stored as a list of samples; older enrolments are a single flat vector.
+            com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(user.getFaceDescriptor());
+            List<List<Double>> samples = new java.util.ArrayList<>();
+            if (root.isArray() && root.size() > 0 && root.get(0).isArray()) {
+                samples = objectMapper.convertValue(root, new TypeReference<List<List<Double>>>() {});
+            } else if (root.isArray()) {
+                samples.add(objectMapper.convertValue(root, new TypeReference<List<Double>>() {}));
             }
-            return Math.sqrt(sum) < FACE_MATCH_THRESHOLD;
+            double best = Double.MAX_VALUE;
+            for (List<Double> stored : samples) {
+                if (stored.size() != submitted.size()) continue;
+                double sum = 0;
+                for (int i = 0; i < stored.size(); i++) {
+                    double diff = stored.get(i) - submitted.get(i);
+                    sum += diff * diff;
+                }
+                best = Math.min(best, Math.sqrt(sum));
+            }
+            if (best == Double.MAX_VALUE) return new FaceMatch(false, null);
+            boolean matched = best < faceMatchThreshold;
+            log.info("Face check for user {}: distance={} threshold={} samples={} matched={}",
+                    user.getId(), String.format("%.3f", best), faceMatchThreshold, samples.size(), matched);
+            return new FaceMatch(matched, best);
         } catch (Exception e) {
-            return false;
+            log.warn("Face check failed for user {}: {}", user.getId(), e.getMessage());
+            return new FaceMatch(false, null);
         }
     }
 

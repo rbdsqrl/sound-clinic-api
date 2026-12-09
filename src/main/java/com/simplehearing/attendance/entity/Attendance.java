@@ -55,6 +55,10 @@ public class Attendance {
     @Column(name = "geo_verified", nullable = false)
     private boolean geoVerified = false;
 
+    /** Distance between the submitted and enrolled face at check-in / verify — smaller is closer. Null when no face was checked. */
+    @Column(name = "face_distance")
+    private Double faceDistance;
+
     @Column(name = "face_verified", nullable = false)
     private boolean faceVerified = false;
 
@@ -113,6 +117,8 @@ public class Attendance {
     public void setCheckOutLon(Double checkOutLon) { this.checkOutLon = checkOutLon; }
     public boolean isGeoVerified() { return geoVerified; }
     public void setGeoVerified(boolean geoVerified) { this.geoVerified = geoVerified; }
+    public Double getFaceDistance() { return faceDistance; }
+    public void setFaceDistance(Double faceDistance) { this.faceDistance = faceDistance; }
     public boolean isFaceVerified() { return faceVerified; }
     public void setFaceVerified(boolean faceVerified) { this.faceVerified = faceVerified; }
     public boolean isFaceOverride() { return faceOverride; }

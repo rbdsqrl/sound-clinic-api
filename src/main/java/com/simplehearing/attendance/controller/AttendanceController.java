@@ -111,7 +111,10 @@ public class AttendanceController {
     public ResponseEntity<ApiResponse<Void>> enrollFace(
             @Valid @RequestBody EnrollFaceRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        attendanceService.enrollFace(request.faceDescriptor(), principal);
+        List<List<Double>> samples = request.faceDescriptors() != null && !request.faceDescriptors().isEmpty()
+                ? request.faceDescriptors()
+                : (request.faceDescriptor() != null && !request.faceDescriptor().isEmpty() ? List.of(request.faceDescriptor()) : List.of());
+        attendanceService.enrollFace(samples, principal);
         return ResponseEntity.ok(ApiResponse.success(null));
     }
 

@@ -475,6 +475,7 @@ Master file: `db.changelog-master.yaml` — lists migrations in order.
 | 141-subscription-planned-schedule.sql | `subscriptions.planned_start_date` / `planned_session_days` — the start date and weekdays chosen when the program is created (before payment), so the enrollment step starts from them and the quoted session count and price hold; null on older plans |
 | 143-leave-category-roles.sql         | `leave_category_roles` — per (category, role) `enabled` + optional `annual_days`; no row = enabled with the category default, so existing categories are unchanged |
 | 145-leave-category-validity.sql      | `leave_categories.validity` (CYCLE_END default / CARRY_OVER / CUSTOM_CYCLE) + `cycle_months` — existing types keep expiring with the leave year |
+| 146-attendance-face-distance.sql     | `attendance.face_distance` — distance between the submitted and enrolled face at check-in / verify, for tuning `app.face.match-threshold` (env `FACE_MATCH_THRESHOLD`, default 0.6) |
 | 144-task-recurrence.sql              | `task_recurrences` (the repeat rule + what each occurrence copies) and `tasks.recurrence_id` — repeating tasks, see Scheduled jobs |
 | 140-attendance-edit-history.sql      | `attendance.manually_edited` + `attendance_edit_history` — the Business Owner's manual corrections of login / logout time, with who / when / what changed |
 | 132-parent-session-feedback.sql      | `parent_session_feedback` — a parent's feedback on a completed session; `admin_reviewed_at` drives the admin card, `shared_with_therapist` / `therapist_seen_at` the therapist card |
@@ -560,6 +561,9 @@ CREATE TABLE ... ;
 ### Multi-Tenancy
 - Every query must filter by `orgId` from `principal.getOrgId()`
 - Never expose data across organisations
+
+### Face recognition
+- Descriptors come from face-api.js in the browser (128 numbers); the server only compares them. Enrolment stores several samples (`POST /attendance/enroll-face` with `faceDescriptors`; the old single `faceDescriptor` still works and older flat enrolments still match) and a check-in matches if its distance to the **closest** sample is under `app.face.match-threshold`. Every check logs `Face check for user … distance=… threshold=… samples=… matched=…` and stores `attendance.face_distance`, so mismatches can be tuned from real data rather than guessed. The browser averages 3 quality-gated frames per attempt (`useFaceScan`).
 
 ### Scheduled jobs
 - `task/job/TaskRecurrenceJob` (hourly at :05) → `TaskRecurrenceService.generateDue()`: repeating tasks. Creating a task with a `recurrence` (DAILY / WEEKLY + weekdays / MONTHLY_DATE + monthDays — defaults to the first due date's day, short months use their last day / MONTHLY_WEEKDAY + weekdays + weekPositions 1–4 or -1 = last, optional `endDate`) saves a `task_recurrences` row; the task itself is the first occurrence (its `dueDate` is required). Each later occurrence is created as an ordinary OPEN task (same assignees, assignment email) on its day in the organisation's timezone, at most one per series per day, no back-fill of missed days. `DELETE /api/v1/tasks/{id}/recurrence` (managers or the task's creator) stops the series; it also stops itself after `endDate` or when no assignee is active. `TaskResponse` carries `recurrenceId` + `recurrence`.

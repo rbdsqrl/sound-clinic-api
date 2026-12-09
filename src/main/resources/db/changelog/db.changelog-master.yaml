@@ -434,3 +434,6 @@ databaseChangeLog:
   - include:
       file: db/changelog/migrations/145-leave-category-validity.sql
       relativeToChangelogFile: false
+  - include:
+      file: db/changelog/migrations/146-attendance-face-distance.sql
+      relativeToChangelogFile: false
