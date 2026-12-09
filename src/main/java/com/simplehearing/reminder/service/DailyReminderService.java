@@ -3,6 +3,9 @@ package com.simplehearing.reminder.service;
 import com.simplehearing.inquiry.entity.Inquiry;
 import com.simplehearing.inquiry.enums.InquiryStatus;
 import com.simplehearing.inquiry.repository.InquiryRepository;
+import com.simplehearing.leave.entity.Leave;
+import com.simplehearing.leave.enums.LeaveStatus;
+import com.simplehearing.leave.repository.LeaveRepository;
 import com.simplehearing.notification.EmailService;
 import com.simplehearing.organisation.entity.Organisation;
 import com.simplehearing.organisation.repository.OrganisationRepository;
@@ -34,6 +37,8 @@ import java.util.stream.Collectors;
  * <ul>
  *   <li><b>Open inquiries</b> (12:00) — every office admin gets one digest of the inquiries that are not yet converted
  *       to a case, discontinued or dropped. Stops for an inquiry the moment it leaves the open statuses.</li>
+ *   <li><b>Unapproved leaves</b> (13:00) — every Business Owner gets one email digest of leave requests still PENDING.
+ *       Stops for a leave once it is approved or rejected.</li>
  *   <li><b>Open tasks</b> (12:15) — every assignee gets one digest of their tasks that are not completed or cancelled,
  *       with due dates, asking them to update the task. Stops for a task once it is closed.</li>
  * </ul>
@@ -58,18 +63,20 @@ public class DailyReminderService {
     private final UserRepository userRepository;
     private final InquiryRepository inquiryRepository;
     private final TaskRepository taskRepository;
+    private final LeaveRepository leaveRepository;
     private final TaskAssigneeRepository taskAssigneeRepository;
     private final EmailService emailService;
     private final PushService pushService;
 
     public DailyReminderService(OrganisationRepository organisationRepository, UserRepository userRepository,
-                                InquiryRepository inquiryRepository, TaskRepository taskRepository,
+                                InquiryRepository inquiryRepository, TaskRepository taskRepository, LeaveRepository leaveRepository,
                                 TaskAssigneeRepository taskAssigneeRepository, EmailService emailService,
                                 PushService pushService) {
         this.organisationRepository = organisationRepository;
         this.userRepository = userRepository;
         this.inquiryRepository = inquiryRepository;
         this.taskRepository = taskRepository;
+        this.leaveRepository = leaveRepository;
         this.taskAssigneeRepository = taskAssigneeRepository;
         this.emailService = emailService;
         this.pushService = pushService;
@@ -201,6 +208,63 @@ public class DailyReminderService {
         pushService.sendToUser(u.getId(), "Please update your tasks",
                 noun + (overdue > 0 ? " (" + overdue + " overdue)" : "") + " — update details or mark completed.",
                 "/tasks", "task-reminder");
+    }
+
+    // ── Leaves ──────────────────────────────────────────────────────────────────────────────────────────
+
+    @Transactional(readOnly = true)
+    public void sendLeaveApprovalReminders() {
+        for (Organisation org : organisationRepository.findAll()) {
+            try {
+                remindPendingLeaves(org);
+            } catch (Exception e) {
+                log.error("Leave approval reminder failed for org {}: {}", org.getId(), e.getMessage(), e);
+            }
+        }
+    }
+
+    private void remindPendingLeaves(Organisation org) {
+        List<Leave> pending = leaveRepository.findByOrgIdAndStatusOrderByLeaveDateDesc(org.getId(), LeaveStatus.PENDING);
+        if (pending.isEmpty()) return;
+        List<User> owners = userRepository.findByOrgId(org.getId()).stream()
+                .filter(User::isActive)
+                .filter(u -> u.getEmail() != null && !u.getEmail().isBlank())
+                .filter(u -> u.getAllRoles().contains(Role.BUSINESS_OWNER))
+                .toList();
+        if (owners.isEmpty()) return;
+
+        // Soonest leave first — the most urgent to decide.
+        pending = pending.stream().sorted(Comparator.comparing(Leave::getLeaveDate)).toList();
+        Map<UUID, User> people = userRepository.findAllById(
+                pending.stream().map(Leave::getTherapistId).collect(Collectors.toSet())).stream()
+                .collect(Collectors.toMap(User::getId, u -> u));
+
+        StringBuilder rows = new StringBuilder();
+        int i = 0;
+        for (Leave l : pending) {
+            if (i >= MAX_EMAIL_ROWS) break;
+            User p = people.get(l.getTherapistId());
+            String name = p == null ? "Staff member" : p.getFirstName() + " " + p.getLastName();
+            String span = l.getEndDate().equals(l.getLeaveDate())
+                    ? l.getLeaveDate().format(DATE_FMT)
+                    : l.getLeaveDate().format(DATE_FMT) + " – " + l.getEndDate().format(DATE_FMT);
+            String reason = l.getReason() == null || l.getReason().isBlank() ? "" :
+                    "<br/><span style=\"font-size:12px;color:#6b7280;font-weight:400;\">" + esc(l.getReason()) + "</span>";
+            rows.append(row(i++, esc(name) + reason, span));
+        }
+        appendOverflow(rows, pending.size());
+
+        int n = pending.size();
+        String noun = n == 1 ? "1 leave request" : n + " leave requests";
+        String intro = "<strong>" + noun + "</strong> " + (n == 1 ? "is" : "are")
+                + " still waiting for your approval. Please approve or reject " + (n == 1 ? "it" : "them")
+                + " so the team can plan.";
+        for (User u : owners) {
+            emailService.sendReminderDigest(u.getEmail(), u.getFirstName(), "Reminder: " + noun + " awaiting approval",
+                    "Leave reminder", noun + " to review", intro, rows.toString(), "Review Leave Requests",
+                    "/workforce?tab=leave-requests", org.getName());
+        }
+        log.info("Queued leave approval reminder for org {}: {} pending, {} recipient(s)", org.getId(), n, owners.size());
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────────────────────────────────
