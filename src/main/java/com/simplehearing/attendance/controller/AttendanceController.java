@@ -114,7 +114,7 @@ public class AttendanceController {
         List<List<Double>> samples = request.faceDescriptors() != null && !request.faceDescriptors().isEmpty()
                 ? request.faceDescriptors()
                 : (request.faceDescriptor() != null && !request.faceDescriptor().isEmpty() ? List.of(request.faceDescriptor()) : List.of());
-        attendanceService.enrollFace(samples, principal);
+        attendanceService.enrollFace(samples, request.faceModel(), principal);
         return ResponseEntity.ok(ApiResponse.success(null));
     }
 
@@ -124,7 +124,7 @@ public class AttendanceController {
     public ResponseEntity<ApiResponse<com.simplehearing.attendance.dto.FaceCheckResponse>> faceCheck(
             @Valid @RequestBody com.simplehearing.attendance.dto.FaceCheckRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(ApiResponse.success(attendanceService.previewFace(request.faceDescriptor(), principal)));
+        return ResponseEntity.ok(ApiResponse.success(attendanceService.previewFace(request.faceDescriptor(), request.faceModel(), principal)));
     }
 
     @Operation(summary = "Review a face-override check-in (approve or reject) — Business Owner only")

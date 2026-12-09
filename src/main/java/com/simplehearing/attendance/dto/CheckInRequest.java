@@ -12,5 +12,7 @@ public record CheckInRequest(
         Double latitude,
         Double longitude,
         List<Double> faceDescriptor,
-        boolean forceCheckIn
+        boolean forceCheckIn,
+        /** Which model produced {@code faceDescriptor}: "sface" or "dlib" (the default, for older clients). */
+        String faceModel
 ) {}

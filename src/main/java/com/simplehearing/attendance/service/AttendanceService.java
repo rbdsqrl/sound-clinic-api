@@ -51,9 +51,12 @@ import java.util.stream.Collectors;
 @Transactional
 public class AttendanceService {
 
-    /** Euclidean distance below which two faces count as the same person (face-api's usual 0.6); tune via app.face.match-threshold. */
-    @org.springframework.beans.factory.annotation.Value("${app.face.match-threshold:0.6}")
-    private double faceMatchThreshold = 0.6;
+    /** Euclidean distance below which two faces count as the same person; tune via app.face.match-threshold (face-api's own default is a looser 0.6). */
+    @org.springframework.beans.factory.annotation.Value("${app.face.match-threshold:0.55}")
+    private double faceMatchThreshold = 0.55;
+    /** SFace distance (between L2-normalised vectors) below which two faces are the same person. OpenCV's own balanced default is 1.128; 1.05 is stricter. */
+    @org.springframework.beans.factory.annotation.Value("${app.face.sface-threshold:1.05}")
+    private double sfaceMatchThreshold = 1.05;
     private static final Logger log = LoggerFactory.getLogger(AttendanceService.class);
     private static final double EARTH_RADIUS_METERS  = 6_371_000.0;
     private static final int FACE_DESCRIPTOR_SIZE = 128;
@@ -101,7 +104,7 @@ public class AttendanceService {
             if (request.faceDescriptor() == null || request.faceDescriptor().isEmpty()) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "Face verification is required for check-in");
             }
-            FaceMatch match = matchFace(request.faceDescriptor(), currentUser);
+            FaceMatch match = matchFace(request.faceDescriptor(), request.faceModel(), currentUser);
             faceVerified = match.matched();
             faceDistance = match.distance();
             if (!faceVerified) {
@@ -189,7 +192,7 @@ public class AttendanceService {
         attendance.setStatus(AttendanceStatus.CHECKED_OUT);
 
         if (!attendance.isFaceVerified() && request.faceDescriptor() != null) {
-            FaceMatch match = matchFace(request.faceDescriptor(), principal.getUser());
+            FaceMatch match = matchFace(request.faceDescriptor(), request.faceModel(), principal.getUser());
             attendance.setFaceVerified(match.matched());
             if (match.distance() != null) attendance.setFaceDistance(match.distance());
         }
@@ -236,7 +239,7 @@ public class AttendanceService {
             attendance.setGeoVerified(verifyGeoFence(request.latitude(), request.longitude(), geoFenceTarget));
         }
         if (request.faceDescriptor() != null && !request.faceDescriptor().isEmpty()) {
-            FaceMatch match = matchFace(request.faceDescriptor(), principal.getUser());
+            FaceMatch match = matchFace(request.faceDescriptor(), request.faceModel(), principal.getUser());
             attendance.setFaceVerified(match.matched());
             if (match.distance() != null) attendance.setFaceDistance(match.distance());
         }
@@ -372,26 +375,26 @@ public class AttendanceService {
 
     /** Compares a captured face with the caller's enrolled one so the screen can show the result before they press Check In. Records nothing. */
     @Transactional(readOnly = true)
-    public com.simplehearing.attendance.dto.FaceCheckResponse previewFace(List<Double> descriptor, UserPrincipal principal) {
+    public com.simplehearing.attendance.dto.FaceCheckResponse previewFace(List<Double> descriptor, String faceModel, UserPrincipal principal) {
         User user = userRepository.findById(principal.getId()).orElseThrow(() -> new ResourceNotFoundException("User not found"));
         boolean enrolled = user.getFaceDescriptor() != null;
-        FaceMatch m = matchFace(descriptor, user);
+        FaceMatch m = matchFace(descriptor, faceModel, user);
         return new com.simplehearing.attendance.dto.FaceCheckResponse(m.matched(), enrolled, m.distance());
     }
 
     // ── Face enrollment ───────────────────────────────────────────────────────
 
     /** Saves one or several face samples for the caller; matching later uses the closest of them. */
-    public void enrollFace(List<List<Double>> samples, UserPrincipal principal) {
+    public void enrollFace(List<List<Double>> samples, String faceModel, UserPrincipal principal) {
         if (samples == null || samples.isEmpty() || samples.stream().anyMatch(d -> d == null || d.size() != FACE_DESCRIPTOR_SIZE)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "A face sample was not valid — please try again");
         }
         try {
             User user = userRepository.findById(principal.getId())
                     .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-            user.setFaceDescriptor(objectMapper.writeValueAsString(samples));
+            user.setFaceDescriptor(FaceTemplates.serialise(faceModel, samples));
             userRepository.save(user);
-            log.info("Face enrolled for user {} with {} sample(s)", user.getId(), samples.size());
+            log.info("Face enrolled for user {} with {} sample(s), model={}", user.getId(), samples.size(), FaceTemplates.normaliseModel(faceModel));
         } catch (ResourceNotFoundException e) {
             throw e;
         } catch (Exception e) {
@@ -519,36 +522,56 @@ public class AttendanceService {
     /** Outcome of comparing a submitted face with the enrolled ones: whether it matched, and the closest distance found (null if nothing to compare). */
     private record FaceMatch(boolean matched, Double distance) {}
 
-    private FaceMatch matchFace(List<Double> submitted, User user) {
-        if (submitted == null || submitted.isEmpty() || user.getFaceDescriptor() == null) return new FaceMatch(false, null);
+    private FaceMatch matchFace(List<Double> submitted, String claimedModel, User user) {
+        if (submitted == null || submitted.isEmpty()) return new FaceMatch(false, null);
+        FaceTemplates.Template template = FaceTemplates.parse(user.getFaceDescriptor());
+        if (template == null) return new FaceMatch(false, null);
+        String model = FaceTemplates.normaliseModel(claimedModel);
+        if (!model.equals(template.model())) {
+            // Numbers from different models can't be compared (both are 128 long, so it would silently give nonsense).
+            throw new ApiException(HttpStatus.CONFLICT, "FACE_MODEL_MISMATCH");
+        }
         try {
-            // Stored as a list of samples; older enrolments are a single flat vector.
-            com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(user.getFaceDescriptor());
-            List<List<Double>> samples = new java.util.ArrayList<>();
-            if (root.isArray() && root.size() > 0 && root.get(0).isArray()) {
-                samples = objectMapper.convertValue(root, new TypeReference<List<List<Double>>>() {});
-            } else if (root.isArray()) {
-                samples.add(objectMapper.convertValue(root, new TypeReference<List<Double>>() {}));
-            }
-            double best = Double.MAX_VALUE;
-            for (List<Double> stored : samples) {
-                if (stored.size() != submitted.size()) continue;
+            boolean sface = FaceTemplates.SFACE.equals(model);
+            double threshold = sface ? sfaceMatchThreshold : faceMatchThreshold;
+            List<Double> probe = sface ? normalised(submitted) : submitted;
+
+            List<Double> distances = new java.util.ArrayList<>();
+            for (List<Double> stored : template.samples()) {
+                if (stored.size() != probe.size()) continue;
+                List<Double> sample = sface ? normalised(stored) : stored;
                 double sum = 0;
-                for (int i = 0; i < stored.size(); i++) {
-                    double diff = stored.get(i) - submitted.get(i);
+                for (int i = 0; i < sample.size(); i++) {
+                    double diff = sample.get(i) - probe.get(i);
                     sum += diff * diff;
                 }
-                best = Math.min(best, Math.sqrt(sum));
+                distances.add(Math.sqrt(sum));
             }
-            if (best == Double.MAX_VALUE) return new FaceMatch(false, null);
-            boolean matched = best < faceMatchThreshold;
-            log.info("Face check for user {}: distance={} threshold={} samples={} matched={}",
-                    user.getId(), String.format("%.3f", best), faceMatchThreshold, samples.size(), matched);
-            return new FaceMatch(matched, best);
+            if (distances.isEmpty()) return new FaceMatch(false, null);
+            java.util.Collections.sort(distances);
+            // The face must be close to at least two of the enrolled samples (one, if that's all there is). Being close to just
+            // one of several is easy for a lookalike to manage by chance; being close to two is not.
+            int needed = Math.min(2, distances.size());
+            double distance = distances.get(needed - 1);
+            boolean matched = distance < threshold;
+            log.info("Face check for user {}: model={} distance={} (closest={}) threshold={} samples={} matched={}",
+                    user.getId(), model, String.format("%.3f", distance), String.format("%.3f", distances.get(0)),
+                    threshold, distances.size(), matched);
+            return new FaceMatch(matched, distance);
         } catch (Exception e) {
             log.warn("Face check failed for user {}: {}", user.getId(), e.getMessage());
             return new FaceMatch(false, null);
         }
+    }
+
+    /** Scales a vector to length 1 — SFace compares directions, and an average of several captures comes out slightly shorter. */
+    private static List<Double> normalised(List<Double> v) {
+        double norm = 0;
+        for (double x : v) norm += x * x;
+        norm = Math.sqrt(norm);
+        if (norm == 0) return v;
+        final double n = norm;
+        return v.stream().map(x -> x / n).toList();
     }
 
     private List<AttendanceResponse> enrich(List<Attendance> records) {

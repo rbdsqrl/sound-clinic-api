@@ -9,5 +9,7 @@ import java.util.List;
  */
 public record EnrollFaceRequest(
         List<Double> faceDescriptor,
-        List<List<Double>> faceDescriptors
+        List<List<Double>> faceDescriptors,
+        /** Which model produced the samples: "sface" or "dlib" (the default, for older clients). */
+        String faceModel
 ) {}

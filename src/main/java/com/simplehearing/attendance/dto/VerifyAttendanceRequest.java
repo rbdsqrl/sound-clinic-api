@@ -5,5 +5,6 @@ import java.util.List;
 public record VerifyAttendanceRequest(
         Double latitude,
         Double longitude,
-        List<Double> faceDescriptor
+        List<Double> faceDescriptor,
+        String faceModel
 ) {}

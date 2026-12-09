@@ -24,6 +24,8 @@ public record UserResponse(
         Set<Role> additionalRoles,
         boolean isActive,
         boolean faceEnrolled,
+        /** Which model the enrolled face was made with ("sface" / "dlib"); null when no face is enrolled. */
+        String faceModel,
         Instant createdAt
 ) {
     public static UserResponse from(User user) {
@@ -42,6 +44,7 @@ public record UserResponse(
                 user.getAdditionalRoles(),
                 user.isActive(),
                 user.getFaceDescriptor() != null,
+                com.simplehearing.attendance.service.FaceTemplates.modelOf(user.getFaceDescriptor()),
                 user.getCreatedAt()
         );
     }

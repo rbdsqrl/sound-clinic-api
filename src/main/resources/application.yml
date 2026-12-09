@@ -74,10 +74,12 @@ app:
     from-name: ${EMAIL_FROM_NAME:Simple Hearing}
     base-url: ${FRONTEND_URL:http://localhost:4321}
     api-key: ${BREVO_API_KEY:}
-  # Face recognition: two faces count as the same person when their distance is below this (face-api's usual 0.6).
-  # Lower = stricter. Every check's distance is logged and stored on the attendance record, so tune it from real data.
+  # Face recognition: two faces count as the same person when their distance is below this. face-api's own default is 0.6,
+  # which lets lookalikes through; 0.55 plus "close to two enrolled samples" is stricter. Lower = stricter. Every check's distance is logged and stored on the attendance record, so tune it from real data.
   face:
-    match-threshold: ${FACE_MATCH_THRESHOLD:0.6}
+    match-threshold: ${FACE_MATCH_THRESHOLD:0.55}
+    # The SFace model's own distance cut-off (between length-1 vectors; OpenCV's balanced default is 1.128). Lower = stricter.
+    sface-threshold: ${FACE_SFACE_THRESHOLD:1.05}
   # Web Push (VAPID). Generate a pair once: `npx web-push generate-vapid-keys`, then set PUSH_VAPID_PUBLIC_KEY /
   # PUSH_VAPID_PRIVATE_KEY in each environment. Blank = push disabled (email reminders still go out).
   push:
