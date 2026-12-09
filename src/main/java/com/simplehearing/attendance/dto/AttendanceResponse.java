@@ -30,6 +30,8 @@ public record AttendanceResponse(
         /** Where the employee was when they checked in — null when location wasn't available. */
         Double checkInLatitude,
         Double checkInLongitude,
+        /** Metres from the check-in point to the clinic (or organisation) it was made at — null when either side has no coordinates. */
+        Double checkInDistanceMeters,
         /** True once the Business Owner has corrected this record's times by hand. */
         boolean manuallyEdited
 ) {
@@ -38,7 +40,8 @@ public record AttendanceResponse(
             String userFirstName,
             String userLastName,
             String clinicName,
-            String overrideReviewedByName) {
+            String overrideReviewedByName,
+            Double checkInDistanceMeters) {
         return new AttendanceResponse(
                 a.getId(),
                 a.getUserId(),
@@ -60,6 +63,7 @@ public record AttendanceResponse(
                 a.getCreatedAt(),
                 a.getCheckInLat(),
                 a.getCheckInLon(),
+                checkInDistanceMeters,
                 a.isManuallyEdited()
         );
     }

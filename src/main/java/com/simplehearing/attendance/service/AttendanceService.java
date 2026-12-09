@@ -159,7 +159,7 @@ public class AttendanceService {
             }
         }
 
-        return AttendanceResponse.from(saved, currentUser.getFirstName(), currentUser.getLastName(), placeName, null);
+        return AttendanceResponse.from(saved, currentUser.getFirstName(), currentUser.getLastName(), placeName, null, distanceOf(saved));
     }
 
     // ── Check-out ─────────────────────────────────────────────────────────────
@@ -184,7 +184,7 @@ public class AttendanceService {
 
         Attendance saved = attendanceRepository.save(attendance);
         User user = principal.getUser();
-        return AttendanceResponse.from(saved, user.getFirstName(), user.getLastName(), placeName, null);
+        return AttendanceResponse.from(saved, user.getFirstName(), user.getLastName(), placeName, null, distanceOf(saved));
     }
 
     // ── My attendance ─────────────────────────────────────────────────────────
@@ -229,7 +229,7 @@ public class AttendanceService {
 
         Attendance saved = attendanceRepository.save(attendance);
         User user = principal.getUser();
-        return AttendanceResponse.from(saved, user.getFirstName(), user.getLastName(), placeNameOf(saved), null);
+        return AttendanceResponse.from(saved, user.getFirstName(), user.getLastName(), placeNameOf(saved), null, distanceOf(saved));
     }
 
     // ── All org attendance (admin view) ───────────────────────────────────────
@@ -440,6 +440,26 @@ public class AttendanceService {
         return new GeoFenceTarget(clinic.getLatitude(), clinic.getLongitude(), radius, clinic.getName(), GeoCheckReferenceType.CLINIC);
     }
 
+    /** Metres from where a record was checked in to the clinic / organisation it was made at; null when either has no coordinates. */
+    private Double distanceOf(Attendance a) {
+        Double lat, lon;
+        if (a.isAtOrganisation() || a.getClinicId() == null) {
+            Organisation o = organisationRepository.findById(a.getOrgId()).orElse(null);
+            lat = o == null ? null : o.getLatitude();
+            lon = o == null ? null : o.getLongitude();
+        } else {
+            Clinic c = clinicRepository.findById(a.getClinicId()).orElse(null);
+            lat = c == null ? null : c.getLatitude();
+            lon = c == null ? null : c.getLongitude();
+        }
+        return distanceBetween(a.getCheckInLat(), a.getCheckInLon(), lat, lon);
+    }
+
+    private Double distanceBetween(Double lat1, Double lon1, Double lat2, Double lon2) {
+        if (lat1 == null || lon1 == null || lat2 == null || lon2 == null) return null;
+        return haversineDistance(lat1, lon1, lat2, lon2);
+    }
+
     /** The display name of where a record was made — its clinic, or the organisation. */
     private String placeNameOf(Attendance a) {
         if (a.isAtOrganisation() || a.getClinicId() == null) {
@@ -501,10 +521,11 @@ public class AttendanceService {
         Map<UUID, Clinic> clinicMap = clinicRepository.findAllById(clinicIds).stream()
                 .collect(Collectors.toMap(Clinic::getId, c -> c));
 
-        // Records made at the organisation have no clinic — they show the organisation's name.
-        String orgName = records.stream().anyMatch(a -> a.getClinicId() == null)
-                ? organisationRepository.findById(records.get(0).getOrgId()).map(Organisation::getName).orElse("")
-                : "";
+        // Records made at the organisation have no clinic — they show (and measure against) the organisation.
+        Organisation org = records.stream().anyMatch(a -> a.getClinicId() == null)
+                ? organisationRepository.findById(records.get(0).getOrgId()).orElse(null)
+                : null;
+        String orgName = org != null ? org.getName() : "";
 
         return records.stream().map(a -> {
             User   u = userMap.get(a.getUserId());
@@ -521,7 +542,10 @@ public class AttendanceService {
                     u != null ? u.getFirstName() : "",
                     u != null ? u.getLastName()  : "",
                     a.getClinicId() == null ? orgName : (c != null ? c.getName() : ""),
-                    reviewerName);
+                    reviewerName,
+                    a.getClinicId() == null
+                            ? (org == null ? null : distanceBetween(a.getCheckInLat(), a.getCheckInLon(), org.getLatitude(), org.getLongitude()))
+                            : (c == null ? null : distanceBetween(a.getCheckInLat(), a.getCheckInLon(), c.getLatitude(), c.getLongitude())));
         }).toList();
     }
 }
