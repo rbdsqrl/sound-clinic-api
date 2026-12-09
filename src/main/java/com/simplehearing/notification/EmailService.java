@@ -336,6 +336,26 @@ public class EmailService {
         send(to, "New task assigned: " + taskTitle, html);
     }
 
+    /**
+     * Daily reminder digest (open inquiries for office admins, open tasks for assignees). {@code rowsHtml} is
+     * pre-escaped table rows built by the caller; {@code introHtml} may contain markup and must be escaped by the caller.
+     */
+    @Async
+    public void sendReminderDigest(String to, String recipientName, String subject, String badge, String heading,
+                                   String introHtml, String rowsHtml, String ctaLabel, String ctaPath, String orgName) {
+        Map<String, String> vars = new java.util.HashMap<>();
+        vars.put("ORG_NAME", orgName);
+        vars.put("LOGO_URL", props.getBaseUrl() + "/logo.png");
+        vars.put("BADGE", badge);
+        vars.put("HEADING", heading);
+        vars.put("RECIPIENT_NAME", recipientName);
+        vars.put("INTRO", introHtml);
+        vars.put("ROWS", rowsHtml);
+        vars.put("CTA_LABEL", ctaLabel);
+        vars.put("CTA_URL", props.getBaseUrl() + ctaPath);
+        send(to, subject, fillStubs(loadTemplate("reminder-digest"), vars));
+    }
+
     @Async
     public void sendUnverifiedCheckInEmail(List<String> recipients, String employeeName, String employeeEmail,
                                             String checkInTime, String clinicName, String attendanceDate,

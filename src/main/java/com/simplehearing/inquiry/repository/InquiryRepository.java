@@ -12,4 +12,7 @@ public interface InquiryRepository extends JpaRepository<Inquiry, UUID> {
     List<Inquiry> findByOrgIdAndStatusOrderByCreatedAtDesc(UUID orgId, InquiryStatus status);
     List<Inquiry> findAllByOrderByCreatedAtDesc();
     List<Inquiry> findAllByStatusOrderByCreatedAtDesc(InquiryStatus status);
+
+    /** Backs the daily inquiry reminder — an organisation's inquiries still in one of the given (open) statuses, oldest first. */
+    List<Inquiry> findByOrgIdAndStatusInOrderByCreatedAtAsc(UUID orgId, java.util.Collection<InquiryStatus> statuses);
 }

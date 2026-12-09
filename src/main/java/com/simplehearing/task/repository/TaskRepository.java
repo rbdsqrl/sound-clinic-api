@@ -56,4 +56,7 @@ public interface TaskRepository extends JpaRepository<Task, UUID> {
     Page<Task> search(@Param("orgId") UUID orgId, @Param("mine") boolean mine, @Param("userId") UUID userId,
                        @Param("anyStatus") boolean anyStatus, @Param("statuses") Collection<TaskStatus> statuses,
                        Pageable pageable);
+
+    /** Backs the daily task reminder — every task still in one of the given (open) statuses, across organisations. */
+    List<Task> findByStatusIn(Collection<TaskStatus> statuses);
 }

@@ -1,0 +1,248 @@
+package com.simplehearing.reminder.service;
+
+import com.simplehearing.inquiry.entity.Inquiry;
+import com.simplehearing.inquiry.enums.InquiryStatus;
+import com.simplehearing.inquiry.repository.InquiryRepository;
+import com.simplehearing.notification.EmailService;
+import com.simplehearing.organisation.entity.Organisation;
+import com.simplehearing.organisation.repository.OrganisationRepository;
+import com.simplehearing.push.PushService;
+import com.simplehearing.task.entity.Task;
+import com.simplehearing.task.entity.TaskAssignee;
+import com.simplehearing.task.enums.TaskStatus;
+import com.simplehearing.task.repository.TaskAssigneeRepository;
+import com.simplehearing.task.repository.TaskRepository;
+import com.simplehearing.user.entity.User;
+import com.simplehearing.user.enums.Role;
+import com.simplehearing.user.repository.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.util.HtmlUtils;
+
+import java.time.DateTimeException;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+import java.util.stream.Collectors;
+
+/**
+ * Daily reminders, each sent as an email plus a browser/mobile push to the same people:
+ * <ul>
+ *   <li><b>Open inquiries</b> (12:00) — every office admin gets one digest of the inquiries that are not yet converted
+ *       to a case, discontinued or dropped. Stops for an inquiry the moment it leaves the open statuses.</li>
+ *   <li><b>Open tasks</b> (11:45) — every assignee gets one digest of their tasks that are not completed or cancelled,
+ *       with due dates, asking them to update the task. Stops for a task once it is closed.</li>
+ * </ul>
+ * Triggered by {@code DailyReminderJob}. "Today" (for due dates) is each organisation's own local date.
+ */
+@Service
+public class DailyReminderService {
+
+    private static final Logger log = LoggerFactory.getLogger(DailyReminderService.class);
+
+    /** Who receives the inquiry reminder. */
+    private static final Set<Role> INQUIRY_RECIPIENT_ROLES = EnumSet.of(Role.OFFICE_ADMIN);
+    static final Set<InquiryStatus> OPEN_INQUIRY_STATUSES = EnumSet.of(
+            InquiryStatus.NEW, InquiryStatus.ATTEMPTED_CONTACT, InquiryStatus.CONTACTED,
+            InquiryStatus.CONSULTATION_SCHEDULED, InquiryStatus.VISITED);
+    static final Set<TaskStatus> OPEN_TASK_STATUSES = EnumSet.of(TaskStatus.OPEN, TaskStatus.IN_PROGRESS);
+
+    private static final int MAX_EMAIL_ROWS = 25;
+    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd MMM yyyy");
+
+    private final OrganisationRepository organisationRepository;
+    private final UserRepository userRepository;
+    private final InquiryRepository inquiryRepository;
+    private final TaskRepository taskRepository;
+    private final TaskAssigneeRepository taskAssigneeRepository;
+    private final EmailService emailService;
+    private final PushService pushService;
+
+    public DailyReminderService(OrganisationRepository organisationRepository, UserRepository userRepository,
+                                InquiryRepository inquiryRepository, TaskRepository taskRepository,
+                                TaskAssigneeRepository taskAssigneeRepository, EmailService emailService,
+                                PushService pushService) {
+        this.organisationRepository = organisationRepository;
+        this.userRepository = userRepository;
+        this.inquiryRepository = inquiryRepository;
+        this.taskRepository = taskRepository;
+        this.taskAssigneeRepository = taskAssigneeRepository;
+        this.emailService = emailService;
+        this.pushService = pushService;
+    }
+
+    // ── Inquiries ───────────────────────────────────────────────────────────────────────────────────────
+
+    @Transactional(readOnly = true)
+    public void sendInquiryReminders() {
+        for (Organisation org : organisationRepository.findAll()) {
+            try {
+                remindOpenInquiries(org);
+            } catch (Exception e) {
+                log.error("Inquiry reminder failed for org {}: {}", org.getId(), e.getMessage(), e);
+            }
+        }
+    }
+
+    private void remindOpenInquiries(Organisation org) {
+        List<Inquiry> open = inquiryRepository.findByOrgIdAndStatusInOrderByCreatedAtAsc(org.getId(), OPEN_INQUIRY_STATUSES);
+        if (open.isEmpty()) return;
+        List<User> recipients = userRepository.findByOrgId(org.getId()).stream()
+                .filter(User::isActive)
+                .filter(u -> u.getAllRoles().stream().anyMatch(INQUIRY_RECIPIENT_ROLES::contains))
+                .toList();
+        if (recipients.isEmpty()) return;
+
+        ZoneId zone = zoneOf(org);
+        LocalDate today = LocalDate.now(zone);
+        StringBuilder rows = new StringBuilder();
+        int i = 0;
+        for (Inquiry q : open) {
+            if (i >= MAX_EMAIL_ROWS) break;
+            long waiting = ChronoUnit.DAYS.between(q.getCreatedAt().atZone(zone).toLocalDate(), today);
+            rows.append(row(i++, esc(q.getName()) + "<br/><span style=\"font-size:12px;color:#6b7280;font-weight:400;\">"
+                    + esc(q.getPhone()) + "</span>",
+                    esc(humanise(q.getStatus().name())) + "<br/><span style=\"font-size:12px;color:#6b7280;\">"
+                            + (waiting <= 0 ? "received today" : waiting + (waiting == 1 ? " day" : " days") + " waiting") + "</span>"));
+        }
+        appendOverflow(rows, open.size());
+
+        int n = open.size();
+        String noun = n == 1 ? "1 open inquiry" : n + " open inquiries";
+        String intro = "there " + (n == 1 ? "is " : "are ") + "<strong>" + noun + "</strong> that "
+                + (n == 1 ? "hasn't" : "haven't") + " been converted to a case or closed yet. Please follow up and update "
+                + (n == 1 ? "its" : "their") + " status.";
+        for (User u : recipients) {
+            if (u.getEmail() != null && !u.getEmail().isBlank()) {
+                emailService.sendReminderDigest(u.getEmail(), u.getFirstName(), "Reminder: " + noun + " awaiting follow-up",
+                        "Inquiry reminder", noun + " to follow up", intro, rows.toString(), "Open Inquiries", "/inquiries", org.getName());
+            }
+        }
+        pushService.sendToUsers(recipients.stream().map(User::getId).toList(), "Inquiries need follow-up",
+                noun + " not yet converted or closed.", "/inquiries", "inquiry-reminder");
+        log.info("Queued inquiry reminder for org {}: {} inquiries, {} recipient(s)", org.getId(), n, recipients.size());
+    }
+
+    // ── Tasks ───────────────────────────────────────────────────────────────────────────────────────────
+
+    @Transactional(readOnly = true)
+    public void sendTaskReminders() {
+        try {
+            remindOpenTasks();
+        } catch (Exception e) {
+            log.error("Task reminder failed: {}", e.getMessage(), e);
+        }
+    }
+
+    private void remindOpenTasks() {
+        List<Task> open = taskRepository.findByStatusIn(OPEN_TASK_STATUSES);
+        if (open.isEmpty()) return;
+        Map<UUID, Task> tasksById = open.stream().collect(Collectors.toMap(Task::getId, t -> t));
+        Map<UUID, List<Task>> byAssignee = new LinkedHashMap<>();
+        for (TaskAssignee a : taskAssigneeRepository.findByTaskIdIn(new ArrayList<>(tasksById.keySet()))) {
+            Task t = tasksById.get(a.getTaskId());
+            if (t != null) byAssignee.computeIfAbsent(a.getUserId(), k -> new ArrayList<>()).add(t);
+        }
+        if (byAssignee.isEmpty()) return;
+
+        Map<UUID, Organisation> orgs = organisationRepository.findAll().stream()
+                .collect(Collectors.toMap(Organisation::getId, o -> o));
+        Map<UUID, User> users = userRepository.findAllById(byAssignee.keySet()).stream()
+                .collect(Collectors.toMap(User::getId, u -> u));
+
+        int sent = 0;
+        for (Map.Entry<UUID, List<Task>> e : byAssignee.entrySet()) {
+            User u = users.get(e.getKey());
+            if (u == null || !u.isActive()) continue;
+            try {
+                remindAssignee(u, e.getValue(), orgs.get(u.getOrgId()));
+                sent++;
+            } catch (Exception ex) {
+                log.error("Task reminder failed for user {}: {}", u.getId(), ex.getMessage(), ex);
+            }
+        }
+        log.info("Queued task reminders for {} assignee(s)", sent);
+    }
+
+    private void remindAssignee(User u, List<Task> tasks, Organisation org) {
+        ZoneId zone = org == null ? ZoneId.of("UTC") : zoneOf(org);
+        LocalDate today = LocalDate.now(zone);
+        // Overdue first, then soonest due; tasks with no due date last.
+        tasks = tasks.stream()
+                .sorted(Comparator.comparing(Task::getDueDate, Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
+
+        StringBuilder rows = new StringBuilder();
+        int i = 0;
+        long overdue = 0;
+        for (Task t : tasks) {
+            if (t.getDueDate() != null && t.getDueDate().isBefore(today)) overdue++;
+            if (i >= MAX_EMAIL_ROWS) continue;
+            rows.append(row(i++, esc(t.getTitle()) + "<br/><span style=\"font-size:12px;color:#6b7280;font-weight:400;\">"
+                    + esc(humanise(t.getStatus().name())) + "</span>", duePhrase(t.getDueDate(), today)));
+        }
+        appendOverflow(rows, tasks.size());
+
+        int n = tasks.size();
+        String noun = n == 1 ? "1 open task" : n + " open tasks";
+        String intro = "you have <strong>" + noun + "</strong> assigned to you"
+                + (overdue > 0 ? " (<strong style=\"color:#dc2626;\">" + overdue + " overdue</strong>)" : "")
+                + ". Please open " + (n == 1 ? "it" : "each one") + " and update the details — status, progress notes or the due date — "
+                + "and mark it completed once it's done. You'll keep getting this reminder until then.";
+        if (u.getEmail() != null && !u.getEmail().isBlank()) {
+            emailService.sendReminderDigest(u.getEmail(), u.getFirstName(), "Reminder: " + noun + " — please update",
+                    "Task reminder", "Please update your tasks", intro, rows.toString(), "Open Tasks", "/tasks",
+                    org == null ? "Simple Hearing" : org.getName());
+        }
+        pushService.sendToUser(u.getId(), "Please update your tasks",
+                noun + (overdue > 0 ? " (" + overdue + " overdue)" : "") + " — update details or mark completed.",
+                "/tasks", "task-reminder");
+    }
+
+    // ── helpers ─────────────────────────────────────────────────────────────────────────────────────────
+
+    private static String duePhrase(LocalDate due, LocalDate today) {
+        if (due == null) return "<span style=\"color:#6b7280;\">No due date</span>";
+        long days = ChronoUnit.DAYS.between(today, due);
+        String date = due.format(DATE_FMT);
+        if (days < 0) return "<strong style=\"color:#dc2626;\">Overdue by " + (-days) + (days == -1 ? " day" : " days") + "</strong><br/><span style=\"font-size:12px;color:#6b7280;\">" + date + "</span>";
+        if (days == 0) return "<strong style=\"color:#b45309;\">Due today</strong>";
+        if (days == 1) return "<strong>Due tomorrow</strong><br/><span style=\"font-size:12px;color:#6b7280;\">" + date + "</span>";
+        return "Due " + date;
+    }
+
+    private static String row(int index, String left, String right) {
+        String bg = index % 2 == 0 ? "background:#f9fafb;" : "";
+        String border = index == 0 ? "" : "border-top:1px solid #e5e7eb;";
+        return "<tr style=\"" + border + bg + "\"><td style=\"padding:10px 16px;font-size:14px;color:#111827;font-weight:600;\">" + left
+                + "</td><td style=\"padding:10px 16px;font-size:13px;color:#111827;text-align:right;\">" + right + "</td></tr>";
+    }
+
+    private static void appendOverflow(StringBuilder rows, int total) {
+        if (total > MAX_EMAIL_ROWS) {
+            rows.append("<tr style=\"border-top:1px solid #e5e7eb;\"><td colspan=\"2\" style=\"padding:10px 16px;font-size:13px;color:#6b7280;\">and "
+                    + (total - MAX_EMAIL_ROWS) + " more…</td></tr>");
+        }
+    }
+
+    private static String esc(String s) {
+        return s == null ? "" : HtmlUtils.htmlEscape(s);
+    }
+
+    private static String humanise(String enumName) {
+        String s = enumName.toLowerCase().replace('_', ' ');
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
+    private static ZoneId zoneOf(Organisation org) {
+        try {
+            return ZoneId.of(org.getTimezone());
+        } catch (DateTimeException | NullPointerException ex) {
+            return ZoneId.of("UTC");
+        }
+    }
+}

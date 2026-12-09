@@ -422,3 +422,6 @@ databaseChangeLog:
   - include:
       file: db/changelog/migrations/141-subscription-planned-schedule.sql
       relativeToChangelogFile: false
+  - include:
+      file: db/changelog/migrations/142-push-subscriptions.sql
+      relativeToChangelogFile: false

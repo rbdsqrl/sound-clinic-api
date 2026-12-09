@@ -74,6 +74,12 @@ app:
     from-name: ${EMAIL_FROM_NAME:Simple Hearing}
     base-url: ${FRONTEND_URL:http://localhost:4321}
     api-key: ${BREVO_API_KEY:}
+  # Web Push (VAPID). Generate a pair once: `npx web-push generate-vapid-keys`, then set PUSH_VAPID_PUBLIC_KEY /
+  # PUSH_VAPID_PRIVATE_KEY in each environment. Blank = push disabled (email reminders still go out).
+  push:
+    vapid-public-key: ${PUSH_VAPID_PUBLIC_KEY:}
+    vapid-private-key: ${PUSH_VAPID_PRIVATE_KEY:}
+    subject: ${PUSH_VAPID_SUBJECT:mailto:noreply@simplehearing.com}
   # Activity "Magic Fill" AI provider/key is configured per-organisation (Business Owner,
   # Organisation Settings) — see organisations.ai_provider / ai_api_key — not here.
   # Single-org deployment: the org-id assigned to all public (unauthenticated) inquiries.
