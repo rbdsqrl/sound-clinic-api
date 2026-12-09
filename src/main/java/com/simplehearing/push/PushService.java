@@ -38,11 +38,16 @@ public class PushService {
 
     public String publicKey() { return props.getVapidPublicKey(); }
 
+    // The web-push library looks up the "BC" provider by name — including when it builds a Notification, which
+    // happens before the client below exists — so it has to be registered as soon as this class loads.
+    static {
+        if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
+            Security.addProvider(new BouncyCastleProvider());
+        }
+    }
+
     private synchronized nl.martijndwars.webpush.PushService client() throws Exception {
         if (client == null) {
-            if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
-                Security.addProvider(new BouncyCastleProvider());
-            }
             client = new nl.martijndwars.webpush.PushService(
                     props.getVapidPublicKey(), props.getVapidPrivateKey(), props.getSubject());
         }

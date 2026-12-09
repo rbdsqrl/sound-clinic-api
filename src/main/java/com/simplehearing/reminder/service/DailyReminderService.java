@@ -34,7 +34,7 @@ import java.util.stream.Collectors;
  * <ul>
  *   <li><b>Open inquiries</b> (12:00) — every office admin gets one digest of the inquiries that are not yet converted
  *       to a case, discontinued or dropped. Stops for an inquiry the moment it leaves the open statuses.</li>
- *   <li><b>Open tasks</b> (11:45) — every assignee gets one digest of their tasks that are not completed or cancelled,
+ *   <li><b>Open tasks</b> (12:15) — every assignee gets one digest of their tasks that are not completed or cancelled,
  *       with due dates, asking them to update the task. Stops for a task once it is closed.</li>
  * </ul>
  * Triggered by {@code DailyReminderJob}. "Today" (for due dates) is each organisation's own local date.
