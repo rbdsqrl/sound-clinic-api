@@ -359,7 +359,7 @@ public class EmailService {
     @Async
     public void sendUnverifiedCheckInEmail(List<String> recipients, String employeeName, String employeeEmail,
                                             String checkInTime, String clinicName, String attendanceDate,
-                                            String orgName, String failureReason, String faceImageDataUrl) {
+                                            String orgName, String attendanceId, String failureReason, String faceImageDataUrl) {
         Map<String, String> vars = new java.util.HashMap<>();
         vars.put("ORG_NAME", orgName);
         vars.put("LOGO_URL", props.getBaseUrl() + "/logo.png");
@@ -379,7 +379,7 @@ public class EmailService {
         vars.put("CHECK_IN_TIME", checkInTime);
         vars.put("CLINIC_NAME", clinicName);
         vars.put("ATTENDANCE_DATE", attendanceDate);
-        vars.put("DASHBOARD_URL", props.getBaseUrl() + "/workforce");
+        vars.put("DASHBOARD_URL", props.getBaseUrl() + "/attendance/review/" + attendanceId);
         String html = fillStubs(loadTemplate("unverified-checkin"), vars);
         String subject = "Unverified check-in — " + employeeName;
         for (String to : recipients) {

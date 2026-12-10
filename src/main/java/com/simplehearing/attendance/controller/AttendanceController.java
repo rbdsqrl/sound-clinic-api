@@ -127,6 +127,15 @@ public class AttendanceController {
         return ResponseEntity.ok(ApiResponse.success(attendanceService.previewFace(request.faceDescriptor(), request.faceModel(), principal)));
     }
 
+    @Operation(summary = "One attendance record, for the review page linked from the unverified check-in email — Business Owner only")
+    @GetMapping("/{id}")
+    @PreAuthorize("hasRole('BUSINESS_OWNER')")
+    public ResponseEntity<ApiResponse<AttendanceResponse>> getOne(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.success(attendanceService.getForReview(id, principal)));
+    }
+
     @Operation(summary = "Review a face-override check-in (approve or reject) — Business Owner only")
     @PatchMapping("/{id}/review-override")
     @PreAuthorize("hasRole('BUSINESS_OWNER')")

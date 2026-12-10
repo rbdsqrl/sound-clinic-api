@@ -177,6 +177,7 @@ public class AttendanceService {
                         placeName,
                         attendanceDate,
                         orgName,
+                        saved.getId().toString(),
                         faceFailureReason,
                         faceFailureImage);
             }
@@ -414,6 +415,14 @@ public class AttendanceService {
 
     // ── Review face-override check-in ─────────────────────────────────────────
 
+    @Transactional(readOnly = true)
+    public AttendanceResponse getForReview(UUID id, UserPrincipal principal) {
+        Attendance attendance = attendanceRepository.findById(id)
+                .filter(a -> a.getOrgId().equals(principal.getOrgId()))
+                .orElseThrow(() -> new ResourceNotFoundException("Attendance record not found"));
+        return enrich(List.of(attendance)).get(0);
+    }
+
     public AttendanceResponse reviewOverride(UUID id, boolean approved, UserPrincipal principal) {
         Attendance attendance = attendanceRepository.findById(id)
                 .filter(a -> a.getOrgId().equals(principal.getOrgId()))
@@ -424,6 +433,9 @@ public class AttendanceService {
         }
 
         attendance.setOverrideApproved(approved);
+        // A manager who has looked at the photo and location and approved it has verified this check-in. The failure
+        // reason and photo stay on the record as the audit trail.
+        if (approved) attendance.setFaceVerified(true);
         attendance.setOverrideReviewedBy(principal.getId());
         attendance.setOverrideReviewedAt(Instant.now());
 
