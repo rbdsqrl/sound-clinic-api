@@ -435,7 +435,8 @@ public class AttendanceService {
         attendance.setOverrideApproved(approved);
         // A manager who has looked at the photo and location and approved it has verified this check-in. The failure
         // reason and photo stay on the record as the audit trail.
-        if (approved) attendance.setFaceVerified(true);
+        // Covers a location outside the geo-fence too: the manager has seen where they were and accepted it.
+        if (approved) { attendance.setFaceVerified(true); attendance.setGeoVerified(true); }
         attendance.setOverrideReviewedBy(principal.getId());
         attendance.setOverrideReviewedAt(Instant.now());
 
