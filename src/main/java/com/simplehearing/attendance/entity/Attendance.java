@@ -59,6 +59,14 @@ public class Attendance {
     @Column(name = "face_distance")
     private Double faceDistance;
 
+    /** Why the face check failed at check-in (mismatch distance, camera trouble) — null unless it failed. */
+    @Column(name = "face_failure_reason", columnDefinition = "TEXT")
+    private String faceFailureReason;
+
+    /** JPEG data URL of the face captured when the check failed — kept only for failures, null otherwise. */
+    @Column(name = "face_failure_image", columnDefinition = "TEXT")
+    private String faceFailureImage;
+
     @Column(name = "face_verified", nullable = false)
     private boolean faceVerified = false;
 
@@ -119,6 +127,10 @@ public class Attendance {
     public void setGeoVerified(boolean geoVerified) { this.geoVerified = geoVerified; }
     public Double getFaceDistance() { return faceDistance; }
     public void setFaceDistance(Double faceDistance) { this.faceDistance = faceDistance; }
+    public String getFaceFailureReason() { return faceFailureReason; }
+    public void setFaceFailureReason(String faceFailureReason) { this.faceFailureReason = faceFailureReason; }
+    public String getFaceFailureImage() { return faceFailureImage; }
+    public void setFaceFailureImage(String faceFailureImage) { this.faceFailureImage = faceFailureImage; }
     public boolean isFaceVerified() { return faceVerified; }
     public void setFaceVerified(boolean faceVerified) { this.faceVerified = faceVerified; }
     public boolean isFaceOverride() { return faceOverride; }

@@ -359,10 +359,21 @@ public class EmailService {
     @Async
     public void sendUnverifiedCheckInEmail(List<String> recipients, String employeeName, String employeeEmail,
                                             String checkInTime, String clinicName, String attendanceDate,
-                                            String orgName) {
+                                            String orgName, String failureReason, String faceImageDataUrl) {
         Map<String, String> vars = new java.util.HashMap<>();
         vars.put("ORG_NAME", orgName);
         vars.put("LOGO_URL", props.getBaseUrl() + "/logo.png");
+        vars.put("FAILURE_REASON", failureReason == null || failureReason.isBlank()
+                ? "Not recorded."
+                : failureReason.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"));
+        BrevoAttachment photo = null;
+        String prefix = "data:image/jpeg;base64,";
+        if (faceImageDataUrl != null && faceImageDataUrl.startsWith(prefix)) {
+            photo = new BrevoAttachment(faceImageDataUrl.substring(prefix.length()), "face-captured-at-check-in.jpg");
+        }
+        vars.put("PHOTO_NOTE", photo != null
+                ? "The face captured at check-in is attached to this email (face-captured-at-check-in.jpg)."
+                : "No photo was captured for this check-in.");
         vars.put("EMPLOYEE_NAME", employeeName);
         vars.put("EMPLOYEE_EMAIL", employeeEmail);
         vars.put("CHECK_IN_TIME", checkInTime);
@@ -372,7 +383,7 @@ public class EmailService {
         String html = fillStubs(loadTemplate("unverified-checkin"), vars);
         String subject = "Unverified check-in — " + employeeName;
         for (String to : recipients) {
-            send(to, subject, html);
+            send(to, subject, html, photo);
         }
     }
 

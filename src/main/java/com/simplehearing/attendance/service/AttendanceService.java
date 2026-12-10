@@ -99,6 +99,8 @@ public class AttendanceService {
         boolean faceVerified = false;
         Double faceDistance = null;
         boolean faceOverride = false;
+        String faceFailureReason = null;
+        String faceFailureImage = null;
 
         if (currentUser.getFaceDescriptor() != null) {
             if (request.faceDescriptor() == null || request.faceDescriptor().isEmpty()) {
@@ -112,6 +114,9 @@ public class AttendanceService {
                     throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "FACE_MISMATCH");
                 }
                 faceOverride = true;
+                boolean sface = FaceTemplates.SFACE.equals(FaceTemplates.normaliseModel(request.faceModel()));
+                faceFailureReason = describeFaceFailure(faceDistance, sface ? sfaceMatchThreshold : faceMatchThreshold, request.faceIssues());
+                faceFailureImage = sanitiseFaceImage(request.faceImage());
             }
         }
 
@@ -144,6 +149,9 @@ public class AttendanceService {
         attendance.setFaceVerified(faceVerified);
         attendance.setFaceDistance(faceDistance);
         attendance.setFaceOverride(faceOverride);
+        // A photo is kept only when the face failed; a re-check-in the same day starts clean.
+        attendance.setFaceFailureReason(faceFailureReason);
+        attendance.setFaceFailureImage(faceFailureImage);
         attendance.setStatus(AttendanceStatus.CHECKED_IN);
 
         Attendance saved = attendanceRepository.save(attendance);
@@ -168,7 +176,9 @@ public class AttendanceService {
                         checkInTime,
                         placeName,
                         attendanceDate,
-                        orgName);
+                        orgName,
+                        faceFailureReason,
+                        faceFailureImage);
             }
         }
 
@@ -517,6 +527,33 @@ public class AttendanceService {
                 + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
                 * Math.sin(dLon / 2) * Math.sin(dLon / 2);
         return EARTH_RADIUS_METERS * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    private static final int MAX_FACE_IMAGE_CHARS = 400_000;
+    private static final String FACE_IMAGE_PREFIX = "data:image/jpeg;base64,";
+
+    /** Accepts only a reasonably sized JPEG data URL from the client; anything else is dropped rather than stored. */
+    private static String sanitiseFaceImage(String image) {
+        if (image == null || !image.startsWith(FACE_IMAGE_PREFIX) || image.length() > MAX_FACE_IMAGE_CHARS) return null;
+        String data = image.substring(FACE_IMAGE_PREFIX.length());
+        return data.matches("[A-Za-z0-9+/=]+") ? image : null;
+    }
+
+    /** A manager-readable reason for a failed face check: the match distance, plus anything the camera struggled with. */
+    private static String describeFaceFailure(Double distance, double threshold, List<String> issues) {
+        StringBuilder sb = new StringBuilder("Face did not match the registered face");
+        if (distance != null) {
+            sb.append(String.format(java.util.Locale.ROOT, " (distance %.2f; it must be under %.2f)", distance, threshold));
+        }
+        sb.append('.');
+        if (issues != null) {
+            List<String> clean = issues.stream()
+                    .filter(i -> i != null && !i.isBlank())
+                    .map(i -> i.strip().length() > 120 ? i.strip().substring(0, 120) : i.strip())
+                    .distinct().limit(6).toList();
+            if (!clean.isEmpty()) sb.append(" The camera also reported: ").append(String.join("; ", clean)).append('.');
+        }
+        return sb.toString();
     }
 
     /** Outcome of comparing a submitted face with the enrolled ones: whether it matched, and the closest distance found (null if nothing to compare). */

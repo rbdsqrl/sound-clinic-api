@@ -14,5 +14,9 @@ public record CheckInRequest(
         List<Double> faceDescriptor,
         boolean forceCheckIn,
         /** Which model produced {@code faceDescriptor}: "sface" or "dlib" (the default, for older clients). */
-        String faceModel
+        String faceModel,
+        /** JPEG data URL of the face captured for this check-in. Kept only if the face does not match. */
+        String faceImage,
+        /** Things the camera had trouble with while scanning ("Too far away", "Picture isn't clear"…). Kept only if the face does not match. */
+        List<String> faceIssues
 ) {}

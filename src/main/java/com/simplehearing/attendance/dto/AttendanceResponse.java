@@ -24,6 +24,10 @@ public record AttendanceResponse(
         /** Distance between the submitted and enrolled face (smaller = closer); null when no face was checked. */
         Double faceDistance,
         boolean faceOverride,
+        /** Why the face check failed at check-in; null unless it failed. */
+        String faceFailureReason,
+        /** JPEG data URL of the face captured when the check failed; null unless it failed. */
+        String faceFailureImage,
         Boolean overrideApproved,
         String overrideReviewedByName,
         Instant overrideReviewedAt,
@@ -59,6 +63,8 @@ public record AttendanceResponse(
                 a.isFaceVerified(),
                 a.getFaceDistance(),
                 a.isFaceOverride(),
+                a.getFaceFailureReason(),
+                a.getFaceFailureImage(),
                 a.getOverrideApproved(),
                 overrideReviewedByName,
                 a.getOverrideReviewedAt(),
