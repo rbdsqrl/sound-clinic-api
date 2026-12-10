@@ -5,6 +5,7 @@ import com.simplehearing.organisation.enums.AiProvider;
 import java.time.DayOfWeek;
 import java.time.LocalTime;
 import java.util.Set;
+import java.util.UUID;
 
 public record UpdateOrganisationRequest(
         String name,
@@ -21,6 +22,10 @@ public record UpdateOrganisationRequest(
         Double latitude,
         Double longitude,
         Integer geoFenceRadiusMeters,
+        /** Omit to leave unchanged; must be a clinic in this organisation. */
+        UUID defaultClinicId,
+        /** True removes the default clinic (takes precedence over defaultClinicId). */
+        Boolean clearDefaultClinic,
         /** Full replacement of the Review Session daily grid. Omit to leave unchanged; must not be empty. */
         Set<LocalTime> reviewSlotTimes
 ) {}

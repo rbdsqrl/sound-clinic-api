@@ -26,6 +26,7 @@ public record OrganisationResponse(
         Double latitude,
         Double longitude,
         Integer geoFenceRadiusMeters,
+        UUID defaultClinicId,
         /** The fixed daily Review Session grid, sorted — see ReviewMeetingService. */
         List<LocalTime> reviewSlotTimes,
         Instant createdAt
@@ -52,6 +53,7 @@ public record OrganisationResponse(
                 includeGeoFence ? org.getLatitude() : null,
                 includeGeoFence ? org.getLongitude() : null,
                 includeGeoFence ? org.getGeoFenceRadiusMeters() : null,
+                org.getDefaultClinicId(),
                 org.getReviewSlotTimes().stream().sorted().toList(),
                 org.getCreatedAt()
         );

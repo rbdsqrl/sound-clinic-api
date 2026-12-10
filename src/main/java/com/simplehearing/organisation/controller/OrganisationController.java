@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.DayOfWeek;
 import java.util.Set;
+import java.util.UUID;
 
 @Tag(name = "Organisation", description = "Organisation profile management")
 @RestController
@@ -54,5 +55,12 @@ public class OrganisationController {
     public ResponseEntity<ApiResponse<Set<DayOfWeek>>> getWeeklyOffDays(
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(ApiResponse.success(organisationService.getWeeklyOffDays(principal)));
+    }
+
+    @Operation(summary = "Get the organisation's default clinic id",
+            description = "Null when none is set. Open to every signed-in user so attendance can fall back to it when they have no clinic.")
+    @GetMapping("/default-clinic")
+    public ResponseEntity<ApiResponse<UUID>> getDefaultClinic(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.success(organisationService.getDefaultClinicId(principal)));
     }
 }

@@ -1,6 +1,7 @@
 package com.simplehearing.organisation.service;
 
 import com.simplehearing.auth.security.UserPrincipal;
+import com.simplehearing.clinic.repository.ClinicRepository;
 import com.simplehearing.common.exception.ApiException;
 import com.simplehearing.organisation.dto.OrganisationResponse;
 import com.simplehearing.organisation.dto.UpdateOrganisationRequest;
@@ -13,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.DayOfWeek;
 import java.util.EnumSet;
 import java.util.Set;
+import java.util.UUID;
 
 @Service
 @Transactional
@@ -20,8 +22,11 @@ public class OrganisationService {
 
     private final OrganisationRepository organisationRepository;
 
-    public OrganisationService(OrganisationRepository organisationRepository) {
+    private final ClinicRepository clinicRepository;
+
+    public OrganisationService(OrganisationRepository organisationRepository, ClinicRepository clinicRepository) {
         this.organisationRepository = organisationRepository;
+        this.clinicRepository = clinicRepository;
     }
 
     public OrganisationResponse getMyOrg(UserPrincipal principal) {
@@ -40,6 +45,14 @@ public class OrganisationService {
      * schedule sessions (Clinic Head, Office Admin) but not see the full org profile can
      * still default a new plan's Session Days away from days that would never generate one.
      */
+    /** The organisation's default clinic, or null if none is set. Readable by any signed-in user. */
+    @Transactional(readOnly = true)
+    public UUID getDefaultClinicId(UserPrincipal principal) {
+        return organisationRepository.findById(principal.getOrgId())
+                .map(Organisation::getDefaultClinicId)
+                .orElse(null);
+    }
+
     public Set<DayOfWeek> getWeeklyOffDays(UserPrincipal principal) {
         return organisationRepository.findById(principal.getOrgId())
                 .map(Organisation::getWeeklyOffDays)
@@ -72,6 +85,13 @@ public class OrganisationService {
         if (request.latitude() != null)             org.setLatitude(request.latitude());
         if (request.longitude() != null)             org.setLongitude(request.longitude());
         if (request.geoFenceRadiusMeters() != null)  org.setGeoFenceRadiusMeters(request.geoFenceRadiusMeters());
+        if (Boolean.TRUE.equals(request.clearDefaultClinic())) {
+            org.setDefaultClinicId(null);
+        } else if (request.defaultClinicId() != null) {
+            clinicRepository.findByIdAndOrgId(request.defaultClinicId(), org.getId())
+                    .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Default clinic must be a clinic in this organisation"));
+            org.setDefaultClinicId(request.defaultClinicId());
+        }
         if (request.reviewSlotTimes() != null) {
             if (request.reviewSlotTimes().isEmpty()) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "Review Session slot grid cannot be empty");

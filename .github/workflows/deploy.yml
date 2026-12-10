@@ -1,0 +1,82 @@
+name: Deploy to Render
+
+# Runs after "Build & Test" succeeds on main, and can be run manually from
+# GitHub → Actions → "Deploy to Render" → Run workflow (manual runs skip the tests).
+on:
+  workflow_run:
+    workflows: ["Build & Test"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: render-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # needed to create the tag and release
+
+jobs:
+  deploy:
+    # For workflow_run, only deploy if the tests passed.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    env:
+      # The exact commit that was tested (workflow_run) or selected (manual) — never a PR merge ref.
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+
+      - name: Trigger Render deploy for this commit
+        id: trigger
+        run: |
+          RESP=$(curl -fsS -X POST "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys" \
+            -H "Authorization: Bearer $RENDER_API_KEY" \
+            -H "Content-Type: application/json" \
+            -d "{\"commitId\": \"$SHA\"}")
+          DEPLOY_ID=$(echo "$RESP" | jq -r '.id')
+          echo "deploy_id=$DEPLOY_ID" >> "$GITHUB_OUTPUT"
+          echo "Triggered Render deploy $DEPLOY_ID for $SHA"
+
+      - name: Wait for Render deploy to go live
+        run: |
+          DEPLOY_ID="${{ steps.trigger.outputs.deploy_id }}"
+          for i in $(seq 1 80); do   # up to ~20 minutes
+            STATUS=$(curl -fsS "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys/$DEPLOY_ID" \
+              -H "Authorization: Bearer $RENDER_API_KEY" | jq -r '.status')
+            echo "[$i] status: $STATUS"
+            case "$STATUS" in
+              live) exit 0 ;;
+              build_failed|update_failed|pre_deploy_failed|canceled|deactivated)
+                echo "Render deploy ended with status: $STATUS"; exit 1 ;;
+            esac
+            sleep 15
+          done
+          echo "Timed out waiting for the deploy to go live"; exit 1
+
+      - name: Tag and create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Only reached if the deploy went live. Tag the exact commit that was deployed.
+          SHA="$(git rev-parse HEAD)"
+          TAG="v$(date -u +%Y.%m.%d)-${{ github.run_number }}"
+          echo "Tagging $TAG at $SHA"
+          gh release create "$TAG" \
+            --target "$SHA" \
+            --title "$TAG" \
+            --generate-notes
+
+      - name: Deployment summary
+        if: always()
+        run: |
+          {
+            echo "### Backend deployment"
+            echo "- Result: **${{ job.status }}**"
+            echo "- Commit: \`$SHA\` — $(git log -1 --format=%s)"
+            echo "- Render deploy: \`${{ steps.trigger.outputs.deploy_id }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

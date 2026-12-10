@@ -49,6 +49,10 @@ public class Organisation {
     @Column(name = "geo_fence_radius_meters")
     private Integer geoFenceRadiusMeters = 200;
 
+    /** Clinic staff check in at when they aren't assigned to one. Null → the first clinic in the list. */
+    @Column(name = "default_clinic_id")
+    private UUID defaultClinicId;
+
     @Column(nullable = false)
     private boolean isActive = true;
 
@@ -138,6 +142,9 @@ public class Organisation {
 
     public String getTimezone() { return timezone; }
     public void setTimezone(String timezone) { this.timezone = timezone; }
+
+    public UUID getDefaultClinicId() { return defaultClinicId; }
+    public void setDefaultClinicId(UUID defaultClinicId) { this.defaultClinicId = defaultClinicId; }
 
     public Double getLatitude() { return latitude; }
     public void setLatitude(Double latitude) { this.latitude = latitude; }
