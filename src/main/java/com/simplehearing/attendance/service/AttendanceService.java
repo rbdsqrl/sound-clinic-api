@@ -290,6 +290,21 @@ public class AttendanceService {
         return t == null ? "—" : t.toString();
     }
 
+    private static final DateTimeFormatter LEGACY_EDIT_FMT = DateTimeFormatter.ofPattern("dd MMM yyyy, hh:mm a", java.util.Locale.ENGLISH);
+
+    /**
+     * Entries saved before times were stored as instants hold text like "15 Dec 2026, 04:13 AM", written in the organisation's
+     * zone at the time. Turn those back into the exact instant so they display like newer ones; anything else passes through.
+     */
+    private static String legacyToInstant(String v, ZoneId zone) {
+        if (v == null) return null;
+        try {
+            return java.time.LocalDateTime.parse(v, LEGACY_EDIT_FMT).atZone(zone).toInstant().toString();
+        } catch (java.time.format.DateTimeParseException ex) {
+            return v;
+        }
+    }
+
     private static String formatRole(com.simplehearing.user.enums.Role role) {
         StringBuilder sb = new StringBuilder();
         for (String w : role.name().split("_")) {
@@ -380,11 +395,14 @@ public class AttendanceService {
         Map<UUID, User> editors = userRepository.findAllById(
                         entries.stream().map(AttendanceEditEntry::getEditedBy).filter(Objects::nonNull).collect(Collectors.toSet()))
                 .stream().collect(Collectors.toMap(User::getId, u -> u));
+        ZoneId zone = zoneOf(a.getOrgId());
         return entries.stream().map(e -> {
             User u = e.getEditedBy() != null ? editors.get(e.getEditedBy()) : null;
             List<AttendanceEditResponse.FieldChange> changes;
             try {
-                changes = objectMapper.readValue(e.getChanges(), new TypeReference<List<AttendanceEditResponse.FieldChange>>() {});
+                changes = objectMapper.readValue(e.getChanges(), new TypeReference<List<AttendanceEditResponse.FieldChange>>() {})
+                        .stream().map(c -> new AttendanceEditResponse.FieldChange(c.field(),
+                                legacyToInstant(c.from(), zone), legacyToInstant(c.to(), zone))).toList();
             } catch (Exception ex) {
                 changes = List.of();
             }
