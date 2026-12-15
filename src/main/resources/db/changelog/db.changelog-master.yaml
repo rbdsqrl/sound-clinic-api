@@ -443,3 +443,6 @@ databaseChangeLog:
   - include:
       file: db/changelog/migrations/148-organisation-default-clinic.sql
       relativeToChangelogFile: false
+  - include:
+      file: db/changelog/migrations/149-tasks-completed-index.sql
+      relativeToChangelogFile: false

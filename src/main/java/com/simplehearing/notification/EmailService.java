@@ -356,6 +356,27 @@ public class EmailService {
         send(to, subject, fillStubs(loadTemplate("reminder-digest"), vars));
     }
 
+    /**
+     * The same digest as {@link #sendReminderDigest}, sent as a single email to {@code to} with {@code cc} copied in,
+     * so a group sees one shared message rather than a separate copy each. Addresses are visible to all recipients.
+     */
+    @Async
+    public void sendReminderDigestToGroup(List<String> to, List<String> cc, String greetingName, String subject, String badge,
+                                          String heading, String introHtml, String rowsHtml, String ctaLabel, String ctaPath,
+                                          String orgName) {
+        Map<String, String> vars = new java.util.HashMap<>();
+        vars.put("ORG_NAME", orgName);
+        vars.put("LOGO_URL", props.getBaseUrl() + "/logo.png");
+        vars.put("BADGE", badge);
+        vars.put("HEADING", heading);
+        vars.put("RECIPIENT_NAME", greetingName);
+        vars.put("INTRO", introHtml);
+        vars.put("ROWS", rowsHtml);
+        vars.put("CTA_LABEL", ctaLabel);
+        vars.put("CTA_URL", props.getBaseUrl() + ctaPath);
+        send(to, cc, subject, fillStubs(loadTemplate("reminder-digest"), vars), null);
+    }
+
     @Async
     public void sendUnverifiedCheckInEmail(List<String> recipients, String employeeName, String employeeEmail,
                                             String checkInTime, String clinicName, String attendanceDate,
@@ -480,14 +501,23 @@ public class EmailService {
      * @param attachment optional file to attach — used for .ics calendar invites. Null for plain mail.
      */
     private void send(String to, String subject, String htmlBody, BrevoAttachment attachment) {
+        send(List.of(to), List.of(), subject, htmlBody, attachment);
+    }
+
+    /**
+     * @param attachment optional file to attach — used for .ics calendar invites. Null for plain mail.
+     * @param cc         addresses copied on the one message; empty or null for none
+     */
+    private void send(List<String> to, List<String> cc, String subject, String htmlBody, BrevoAttachment attachment) {
         if (props.getApiKey() == null || props.getApiKey().isBlank()) {
-            log.warn("Email skipped (BREVO_API_KEY not set) — to={} subject={}", to, subject);
+            log.warn("Email skipped (BREVO_API_KEY not set) — to={} cc={} subject={}", to, cc, subject);
             return;
         }
         try {
             var request = new BrevoEmailRequest(
                 new BrevoSender(props.getFromName(), props.getFromAddress()),
-                List.of(new BrevoRecipient(to)),
+                to.stream().map(BrevoRecipient::new).toList(),
+                cc == null || cc.isEmpty() ? null : cc.stream().map(BrevoRecipient::new).toList(),
                 subject,
                 htmlBody,
                 attachment != null ? List.of(attachment) : null
@@ -499,7 +529,7 @@ public class EmailService {
                 .body(request)
                 .retrieve()
                 .toBodilessEntity();
-            log.info("Email sent to {} — {}", to, subject);
+            log.info("Email sent to {}{} — {}", to, cc == null || cc.isEmpty() ? "" : " (cc " + cc + ")", subject);
         } catch (Exception e) {
             log.error("Failed to send email to {}: {}", to, e.getMessage());
         }
@@ -515,6 +545,7 @@ public class EmailService {
     private record BrevoEmailRequest(
         BrevoSender sender,
         List<BrevoRecipient> to,
+        List<BrevoRecipient> cc,
         String subject,
         @JsonProperty("htmlContent") String htmlContent,
         @JsonProperty("attachment") List<BrevoAttachment> attachment

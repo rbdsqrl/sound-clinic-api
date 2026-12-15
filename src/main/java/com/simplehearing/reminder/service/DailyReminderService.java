@@ -35,7 +35,7 @@ import java.util.stream.Collectors;
 /**
  * Daily reminders, each sent as an email plus a browser/mobile push to the same people:
  * <ul>
- *   <li><b>Open inquiries</b> (12:00) — every office admin gets one digest of the inquiries that are not yet converted
+ *   <li><b>Open inquiries</b> (12:00) — every office admin and business owner gets one digest of the inquiries that are not yet converted
  *       to a case, discontinued or dropped. Stops for an inquiry the moment it leaves the open statuses.</li>
  *   <li><b>Unapproved leaves</b> (13:00) — every Business Owner gets one email digest of leave requests still PENDING.
  *       Stops for a leave once it is approved or rejected.</li>
@@ -50,7 +50,9 @@ public class DailyReminderService {
     private static final Logger log = LoggerFactory.getLogger(DailyReminderService.class);
 
     /** Who receives the inquiry reminder. */
-    private static final Set<Role> INQUIRY_RECIPIENT_ROLES = EnumSet.of(Role.OFFICE_ADMIN);
+    private static final Set<Role> INQUIRY_RECIPIENT_ROLES = EnumSet.of(Role.OFFICE_ADMIN, Role.BUSINESS_OWNER);
+    /** Who the inquiry email is addressed to; the other recipient roles are copied (CC) on that same single email. */
+    private static final Role INQUIRY_PRIMARY_ROLE = Role.OFFICE_ADMIN;
     static final Set<InquiryStatus> OPEN_INQUIRY_STATUSES = EnumSet.of(
             InquiryStatus.NEW, InquiryStatus.ATTEMPTED_CONTACT, InquiryStatus.CONTACTED,
             InquiryStatus.CONSULTATION_SCHEDULED, InquiryStatus.VISITED);
@@ -123,11 +125,18 @@ public class DailyReminderService {
         String intro = "there " + (n == 1 ? "is " : "are ") + "<strong>" + noun + "</strong> that "
                 + (n == 1 ? "hasn't" : "haven't") + " been converted to a case or closed yet. Please follow up and update "
                 + (n == 1 ? "its" : "their") + " status.";
+        // One shared email: office admins are the primary (To) recipients, business owners are copied. Someone who is
+        // both stays in To. With no office admin to address, the business owners become the To list instead.
+        List<String> to = new ArrayList<>();
+        List<String> cc = new ArrayList<>();
         for (User u : recipients) {
-            if (u.getEmail() != null && !u.getEmail().isBlank()) {
-                emailService.sendReminderDigest(u.getEmail(), u.getFirstName(), "Reminder: " + noun + " awaiting follow-up",
-                        "Inquiry reminder", noun + " to follow up", intro, rows.toString(), "Open Inquiries", "/inquiries", org.getName());
-            }
+            if (u.getEmail() == null || u.getEmail().isBlank()) continue;
+            (u.getAllRoles().contains(INQUIRY_PRIMARY_ROLE) ? to : cc).add(u.getEmail());
+        }
+        if (to.isEmpty()) { to.addAll(cc); cc.clear(); }
+        if (!to.isEmpty()) {
+            emailService.sendReminderDigestToGroup(to, cc, "team", "Reminder: " + noun + " awaiting follow-up",
+                    "Inquiry reminder", noun + " to follow up", intro, rows.toString(), "Open Inquiries", "/inquiries", org.getName());
         }
         pushService.sendToUsers(recipients.stream().map(User::getId).toList(), "Inquiries need follow-up",
                 noun + " not yet converted or closed.", "/inquiries", "inquiry-reminder");

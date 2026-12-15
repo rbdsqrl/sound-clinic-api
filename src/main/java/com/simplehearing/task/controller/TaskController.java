@@ -33,6 +33,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
@@ -104,11 +105,18 @@ public class TaskController {
     public ResponseEntity<ApiResponse<PagedResponse<TaskResponse>>> list(
             @RequestParam(defaultValue = "false") boolean mine,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) Integer completedWithinDays,
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable,
             @AuthenticationPrincipal UserPrincipal principal) {
 
         Page<Task> page;
-        if (mine || status != null) {
+        if (completedWithinDays != null && !mine && status == null) {
+            // Board view: completed tasks older than the window stay out (see GET /completed for those).
+            Instant since = Instant.now().minus(Math.max(completedWithinDays, 0), java.time.temporal.ChronoUnit.DAYS);
+            boolean manager = isManager(principal.getUser().getRole());
+            page = taskRepository.board(principal.getOrgId(), manager, principal.getId(), since,
+                    PageRequest.of(pageable.getPageNumber(), pageable.getPageSize()));
+        } else if (mine || status != null) {
             Set<TaskStatus> statuses = status == null
                     ? Set.of()
                     : Arrays.stream(status.split(","))
@@ -131,6 +139,25 @@ public class TaskController {
                 content, page.getNumber(), page.getSize(), page.getTotalElements(), page.getTotalPages());
 
         return ResponseEntity.ok(ApiResponse.success(result));
+    }
+
+    @Operation(
+        summary = "Completed tasks, most recently finished first — the Tasks board's archive",
+        description = "Same visibility as the board (admins see all, others their own). `q` narrows by title. " +
+                      "Defaults to 20 per page; the board itself only keeps the last few days of completed tasks."
+    )
+    @GetMapping("/completed")
+    @PreAuthorize("hasAnyRole('BUSINESS_OWNER', 'CLINIC_HEAD', 'THERAPIST', 'OFFICE_ADMIN')")
+    public ResponseEntity<ApiResponse<PagedResponse<TaskResponse>>> listCompleted(
+            @RequestParam(required = false) String q,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        String term = q == null ? "" : q.trim().toLowerCase();
+        Page<Task> result = taskRepository.completed(principal.getOrgId(), isManager(principal.getUser().getRole()),
+                principal.getId(), "%" + term + "%", PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100)));
+        return ResponseEntity.ok(ApiResponse.success(new PagedResponse<>(
+                enrich(result.getContent()), result.getNumber(), result.getSize(), result.getTotalElements(), result.getTotalPages())));
     }
 
     // ── Create task ────────────────────────────────────────────────────────────
