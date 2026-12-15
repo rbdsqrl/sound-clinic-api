@@ -73,7 +73,7 @@ public class PatientController {
                 patientService.listForOrg(search, mine, status, compact, joinedFrom, joinedTo, pageable, principal)));
     }
 
-    @Operation(summary = "Patients whose birthday falls in the next 30 days")
+    @Operation(summary = "Patients whose birthday falls in the next 7 days")
     @GetMapping("/upcoming-birthdays")
     @PreAuthorize("hasAnyRole('BUSINESS_OWNER', 'CLINIC_HEAD', 'THERAPIST', 'OFFICE_ADMIN')")
     public ResponseEntity<ApiResponse<List<UpcomingBirthdayResponse>>> upcomingBirthdays(

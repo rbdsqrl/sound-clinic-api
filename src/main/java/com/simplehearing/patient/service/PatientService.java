@@ -403,11 +403,11 @@ public class PatientService {
                     .toList();
         } else {
             // Narrow to the 31 calendar days in the window in SQL — don't load every patient.
-            patients = patientRepository.findActiveWithBirthdayIn(principal.getOrgId(), birthdayWindowKeys(LocalDate.now(), 30));
+            patients = patientRepository.findActiveWithBirthdayIn(principal.getOrgId(), birthdayWindowKeys(LocalDate.now(), 7));
         }
 
         LocalDate today    = LocalDate.now();
-        LocalDate cutoff   = today.plusDays(30);
+        LocalDate cutoff   = today.plusDays(7);
 
         return patients.stream()
                 .map(p -> {
