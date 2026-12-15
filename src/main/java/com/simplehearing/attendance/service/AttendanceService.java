@@ -274,8 +274,6 @@ public class AttendanceService {
 
     // ── Manual correction of login / logout time (Business Owner) ─────────────
 
-    private static final DateTimeFormatter EDIT_FMT = DateTimeFormatter.ofPattern("dd MMM yyyy, hh:mm a");
-
     private ZoneId zoneOf(UUID orgId) {
         try {
             return organisationRepository.findById(orgId).map(o -> ZoneId.of(o.getTimezone())).orElse(ZoneId.of("UTC"));
@@ -284,8 +282,21 @@ public class AttendanceService {
         }
     }
 
+    /**
+     * A time as it goes into the edit history: the exact instant (ISO-8601, UTC), so each viewer's browser shows it in their
+     * own timezone — not a pre-formatted string in the organisation's zone, which is UTC unless someone sets it.
+     */
     private static String clock(Instant t, ZoneId zone) {
-        return t == null ? "—" : t.atZone(zone).format(EDIT_FMT);
+        return t == null ? "—" : t.toString();
+    }
+
+    private static String formatRole(com.simplehearing.user.enums.Role role) {
+        StringBuilder sb = new StringBuilder();
+        for (String w : role.name().split("_")) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(w.charAt(0)).append(w.substring(1).toLowerCase());
+        }
+        return sb.toString();
     }
 
     private static String hours(Instant in, Instant out) {
@@ -378,7 +389,10 @@ public class AttendanceService {
                 changes = List.of();
             }
             return new AttendanceEditResponse(e.getId(), e.getEditedBy(),
-                    u != null ? u.getFirstName() + " " + u.getLastName() : null, e.getEditedAt(), e.getNote(), changes);
+                    u != null ? u.getFirstName() + " " + u.getLastName() : null,
+                    u != null && u.getRole() != null ? formatRole(u.getRole()) : null,
+                    u != null ? u.getEmail() : null,
+                    e.getEditedAt(), e.getNote(), changes);
         }).toList();
     }
 

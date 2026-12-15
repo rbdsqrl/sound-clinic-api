@@ -9,6 +9,8 @@ public record AttendanceEditResponse(
         UUID id,
         UUID editedById,
         String editedByName,
+        String editedByRole,
+        String editedByEmail,
         Instant editedAt,
         String note,
         List<FieldChange> changes
