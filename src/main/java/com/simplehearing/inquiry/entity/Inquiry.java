@@ -1,5 +1,6 @@
 package com.simplehearing.inquiry.entity;
 
+import com.simplehearing.inquiry.enums.InquiryLostReason;
 import com.simplehearing.inquiry.enums.InquirySource;
 import com.simplehearing.inquiry.enums.InquiryStatus;
 import com.simplehearing.inquiry.enums.PreferredTime;
@@ -8,6 +9,7 @@ import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Entity
@@ -53,6 +55,16 @@ public class Inquiry {
     @Column(name = "appointment_notes", columnDefinition = "TEXT")
     private String appointmentNotes;
 
+    @Column(name = "assigned_to")
+    private UUID assignedTo;
+
+    @Column(name = "follow_up_date")
+    private LocalDate followUpDate;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "lost_reason", length = 30)
+    private InquiryLostReason lostReason;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -87,6 +99,12 @@ public class Inquiry {
     public void setAppointmentDate(Instant appointmentDate) { this.appointmentDate = appointmentDate; }
     public String getAppointmentNotes() { return appointmentNotes; }
     public void setAppointmentNotes(String appointmentNotes) { this.appointmentNotes = appointmentNotes; }
+    public UUID getAssignedTo() { return assignedTo; }
+    public void setAssignedTo(UUID assignedTo) { this.assignedTo = assignedTo; }
+    public LocalDate getFollowUpDate() { return followUpDate; }
+    public void setFollowUpDate(LocalDate followUpDate) { this.followUpDate = followUpDate; }
+    public InquiryLostReason getLostReason() { return lostReason; }
+    public void setLostReason(InquiryLostReason lostReason) { this.lostReason = lostReason; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
 }

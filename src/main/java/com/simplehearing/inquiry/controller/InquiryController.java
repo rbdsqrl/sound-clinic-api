@@ -9,6 +9,7 @@ import com.simplehearing.inquiry.dto.*;
 import com.simplehearing.inquiry.entity.Inquiry;
 import com.simplehearing.inquiry.entity.InquiryLog;
 import com.simplehearing.inquiry.enums.InquiryLogType;
+import com.simplehearing.inquiry.enums.InquiryLostReason;
 import com.simplehearing.inquiry.enums.InquirySource;
 import com.simplehearing.inquiry.enums.InquiryStatus;
 import com.simplehearing.common.exception.ApiException;
@@ -19,7 +20,10 @@ import com.simplehearing.notification.EmailService;
 import com.simplehearing.organisation.repository.OrganisationRepository;
 import com.simplehearing.patient.entity.Patient;
 import com.simplehearing.patient.enums.PatientStage;
+import com.simplehearing.patient.repository.PatientParentRepository;
 import com.simplehearing.patient.repository.PatientRepository;
+import com.simplehearing.common.util.PhoneNormalizer;
+import com.simplehearing.user.entity.User;
 import com.simplehearing.user.enums.Role;
 import com.simplehearing.user.repository.UserRepository;
 import io.swagger.v3.oas.annotations.Operation;
@@ -52,6 +56,8 @@ public class InquiryController {
     private final InvitationService invitationService;
     private final UserRepository userRepository;
     private final EmailService emailService;
+    private final PatientParentRepository patientParentRepository;
+    private static final Set<Role> ASSIGNEE_ROLES = EnumSet.of(Role.BUSINESS_OWNER, Role.CLINIC_HEAD, Role.OFFICE_ADMIN);
 
     @Value("${app.org-id:}")
     private String defaultOrgId;
@@ -62,7 +68,8 @@ public class InquiryController {
                              PatientRepository patientRepository,
                              InvitationService invitationService,
                              UserRepository userRepository,
-                             EmailService emailService) {
+                             EmailService emailService,
+                             PatientParentRepository patientParentRepository) {
         this.inquiryRepository = inquiryRepository;
         this.inquiryLogRepository = inquiryLogRepository;
         this.organisationRepository = organisationRepository;
@@ -70,6 +77,7 @@ public class InquiryController {
         this.invitationService = invitationService;
         this.userRepository = userRepository;
         this.emailService = emailService;
+        this.patientParentRepository = patientParentRepository;
     }
 
     // ── Analytics ─────────────────────────────────────────────────────────────
@@ -150,9 +158,15 @@ public class InquiryController {
                         })
                         .toList();
 
+        Map<String, Integer> lostReasons = all.stream()
+                .filter(i -> i.getStatus() == InquiryStatus.DROPPED || i.getStatus() == InquiryStatus.DISCONTINUED)
+                .collect(Collectors.groupingBy(
+                        i -> i.getLostReason() != null ? i.getLostReason().name() : "UNSPECIFIED",
+                        Collectors.collectingAndThen(Collectors.counting(), Long::intValue)));
+
         return ResponseEntity.ok(ApiResponse.success(new InquiryAnalyticsResponse(
                 total, converted, conversionRate, avgResponseHours,
-                overdue, readyToConvert, byStatus, bySource
+                overdue, readyToConvert, byStatus, bySource, lostReasons
         )));
     }
 
@@ -286,6 +300,21 @@ public class InquiryController {
                 inquiries.stream().map(InquiryResponse::from).toList()));
     }
 
+    // ── Get one inquiry (admin roles) ─────────────────────────────────────────
+
+    @Operation(summary = "Get a single inquiry by id")
+    @GetMapping("/{id}")
+    @PreAuthorize("hasAnyRole('BUSINESS_OWNER', 'CLINIC_HEAD', 'OFFICE_ADMIN')")
+    public ResponseEntity<ApiResponse<InquiryResponse>> getOne(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+
+        Inquiry inquiry = inquiryRepository.findById(id)
+                .filter(i -> principal.getOrgId() == null || principal.getOrgId().equals(i.getOrgId()))
+                .orElseThrow(() -> new ResourceNotFoundException("Inquiry not found"));
+        return ResponseEntity.ok(ApiResponse.success(InquiryResponse.from(inquiry)));
+    }
+
     // ── Update inquiry status / notes / appointment ───────────────────────────
 
     @Operation(summary = "Update inquiry status, admin notes, and appointment")
@@ -315,6 +344,66 @@ public class InquiryController {
             inquiry.setStatus(request.status());
             addLog(inquiry.getId(), InquiryLogType.STATUS_CHANGED,
                     "Status changed from " + oldStatus + " to " + request.status(),
+                    principal.getId(), actorName);
+        }
+
+        applyLostReason(inquiry, request.lostReason());
+
+        // Contact details
+        List<String> edited = new ArrayList<>();
+        if (request.name() != null && !request.name().trim().equals(inquiry.getName())) {
+            if (request.name().isBlank()) throw new ApiException(HttpStatus.BAD_REQUEST, "Name cannot be empty");
+            inquiry.setName(request.name().trim());
+            edited.add("name");
+        }
+        if (request.phone() != null && !request.phone().trim().equals(inquiry.getPhone())) {
+            if (request.phone().isBlank()) throw new ApiException(HttpStatus.BAD_REQUEST, "Phone cannot be empty");
+            inquiry.setPhone(request.phone().trim());
+            edited.add("phone");
+        }
+        if (request.email() != null) {
+            String email = request.email().isBlank() ? null : request.email().trim();
+            if (!Objects.equals(email, inquiry.getEmail())) { inquiry.setEmail(email); edited.add("email"); }
+        }
+        if (request.reason() != null) {
+            String reason = request.reason().isBlank() ? null : request.reason().trim();
+            if (!Objects.equals(reason, inquiry.getReason())) { inquiry.setReason(reason); edited.add("reason"); }
+        }
+        if (request.preferredTime() != null && request.preferredTime() != inquiry.getPreferredTime()) {
+            inquiry.setPreferredTime(request.preferredTime());
+            edited.add("preferred time");
+        }
+        if (!edited.isEmpty()) {
+            addLog(inquiry.getId(), InquiryLogType.NOTE, "Contact details updated (" + String.join(", ", edited) + ")",
+                    principal.getId(), actorName);
+        }
+
+        // Assignment
+        if (Boolean.TRUE.equals(request.clearAssignee())) {
+            if (inquiry.getAssignedTo() != null) {
+                inquiry.setAssignedTo(null);
+                addLog(inquiry.getId(), InquiryLogType.NOTE, "Unassigned", principal.getId(), actorName);
+            }
+        } else if (request.assignedTo() != null && !request.assignedTo().equals(inquiry.getAssignedTo())) {
+            User assignee = userRepository.findById(request.assignedTo())
+                    .filter(u -> u.isActive() && Objects.equals(u.getOrgId(), inquiry.getOrgId()))
+                    .filter(u -> u.getAllRoles().stream().anyMatch(ASSIGNEE_ROLES::contains))
+                    .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST,
+                            "That person cannot be assigned inquiries"));
+            inquiry.setAssignedTo(assignee.getId());
+            addLog(inquiry.getId(), InquiryLogType.NOTE,
+                    "Assigned to " + assignee.getFirstName() + " " + assignee.getLastName(), principal.getId(), actorName);
+        }
+
+        // Follow-up date
+        if (Boolean.TRUE.equals(request.clearFollowUp())) {
+            if (inquiry.getFollowUpDate() != null) {
+                inquiry.setFollowUpDate(null);
+                addLog(inquiry.getId(), InquiryLogType.NOTE, "Follow-up date cleared", principal.getId(), actorName);
+            }
+        } else if (request.followUpDate() != null && !request.followUpDate().equals(inquiry.getFollowUpDate())) {
+            inquiry.setFollowUpDate(request.followUpDate());
+            addLog(inquiry.getId(), InquiryLogType.NOTE, "Follow-up set for " + request.followUpDate(),
                     principal.getId(), actorName);
         }
 
@@ -560,6 +649,7 @@ public class InquiryController {
 
         // Apply status change
         inquiry.setStatus(newStatus);
+        applyLostReason(inquiry, request.lostReason());
 
         // Log the main activity
         addLog(inquiry.getId(), logType, logMessage, principal.getId(), actorName);
@@ -575,7 +665,90 @@ public class InquiryController {
         return ResponseEntity.ok(ApiResponse.success(InquiryResponse.from(saved)));
     }
 
+    // ── Assignees ─────────────────────────────────────────────────────────────
+
+    @Operation(summary = "Staff an inquiry can be assigned to (active admin-role users in the organisation)")
+    @GetMapping("/assignees")
+    @PreAuthorize("hasAnyRole('BUSINESS_OWNER', 'CLINIC_HEAD', 'OFFICE_ADMIN')")
+    public ResponseEntity<ApiResponse<List<InquiryAssigneeResponse>>> assignees(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        List<InquiryAssigneeResponse> out = userRepository.findByOrgId(principal.getOrgId()).stream()
+                .filter(User::isActive)
+                .filter(u -> u.getAllRoles().stream().anyMatch(ASSIGNEE_ROLES::contains))
+                .sorted(Comparator.comparing(User::getFirstName, String.CASE_INSENSITIVE_ORDER))
+                .map(u -> new InquiryAssigneeResponse(u.getId(), u.getFirstName(), u.getLastName(), u.getRole().name()))
+                .toList();
+        return ResponseEntity.ok(ApiResponse.success(out));
+    }
+
+    // ── Duplicate / existing-family detection ─────────────────────────────────
+
+    @Operation(summary = "Other inquiries and accounts sharing this inquiry's phone number or email")
+    @GetMapping("/{id}/matches")
+    @PreAuthorize("hasAnyRole('BUSINESS_OWNER', 'CLINIC_HEAD', 'OFFICE_ADMIN')")
+    public ResponseEntity<ApiResponse<InquiryMatchesResponse>> matches(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+
+        Inquiry inquiry = inquiryRepository.findById(id)
+                .filter(i -> principal.getOrgId() == null || principal.getOrgId().equals(i.getOrgId()))
+                .orElseThrow(() -> new ResourceNotFoundException("Inquiry not found"));
+
+        String phoneKey = phoneKey(inquiry.getPhone());
+        String email = inquiry.getEmail() == null || inquiry.getEmail().isBlank() ? null : inquiry.getEmail().trim().toLowerCase();
+
+        List<InquiryMatchesResponse.InquiryMatch> inquiries = new ArrayList<>();
+        for (Inquiry other : inquiryRepository.findByOrgIdOrderByCreatedAtDesc(inquiry.getOrgId())) {
+            if (other.getId().equals(inquiry.getId())) continue;
+            String on = matchedOn(phoneKey, email, other.getPhone(), other.getEmail());
+            if (on != null) inquiries.add(new InquiryMatchesResponse.InquiryMatch(
+                    other.getId(), other.getName(), other.getStatus(), other.getCreatedAt(), on));
+        }
+
+        List<InquiryMatchesResponse.AccountMatch> accounts = new ArrayList<>();
+        for (User u : userRepository.findByOrgId(inquiry.getOrgId())) {
+            String on = matchedOn(phoneKey, email, u.getPhone(), u.getEmail());
+            if (on == null) continue;
+            List<UUID> patientIds = patientParentRepository.findById_ParentId(u.getId()).stream()
+                    .map(pp -> pp.getId().getPatientId()).toList();
+            List<InquiryMatchesResponse.PatientRef> patients = patientRepository.findAllById(patientIds).stream()
+                    .map(p -> new InquiryMatchesResponse.PatientRef(p.getId(), (p.getFirstName() + " " + p.getLastName()).trim()))
+                    .toList();
+            accounts.add(new InquiryMatchesResponse.AccountMatch(
+                    u.getId(), u.getFirstName() + " " + u.getLastName(), u.getRole().name(), on, patients));
+        }
+        return ResponseEntity.ok(ApiResponse.success(new InquiryMatchesResponse(inquiries, accounts)));
+    }
+
+    /** Last 10 digits — equates "+91 97665 80164", "097665-80164" and "9766580164". Null if too short to be meaningful. */
+    private static String phoneKey(String phone) {
+        String n = PhoneNormalizer.normalize(phone);
+        if (n == null) return null;
+        String digits = n.replaceAll("[^0-9]", "");
+        if (digits.length() < 7) return null;
+        return digits.length() > 10 ? digits.substring(digits.length() - 10) : digits;
+    }
+
+    private static String matchedOn(String phoneKey, String email, String otherPhone, String otherEmail) {
+        boolean phone = phoneKey != null && phoneKey.equals(phoneKey(otherPhone));
+        boolean mail = email != null && otherEmail != null && email.equalsIgnoreCase(otherEmail.trim());
+        if (phone && mail) return "phone and email";
+        if (phone) return "phone";
+        if (mail) return "email";
+        return null;
+    }
+
     // ── Internal helper ───────────────────────────────────────────────────────
+
+    /**
+     * The lost reason only means something while the inquiry is dropped/discontinued: record the one given
+     * when it is, and clear any stale one when it isn't (e.g. after a reopen).
+     */
+    private static void applyLostReason(Inquiry inquiry, InquiryLostReason reason) {
+        boolean lost = inquiry.getStatus() == InquiryStatus.DROPPED || inquiry.getStatus() == InquiryStatus.DISCONTINUED;
+        if (!lost) inquiry.setLostReason(null);
+        else if (reason != null) inquiry.setLostReason(reason);
+    }
 
     private InquiryLog addLog(UUID inquiryId, InquiryLogType type, String notes,
                                UUID createdBy, String createdByName) {

@@ -12,7 +12,9 @@ public record InquiryAnalyticsResponse(
         int readyToConvertCount,        // VISITED inquiries
         Map<String, Integer> countByStatus,
         /** How they reached the clinic, and how well each channel converts. */
-        List<SourceBreakdown> bySource
+        List<SourceBreakdown> bySource,
+        /** Why dropped / discontinued inquiries were lost (reason name → count; unrecorded ones count as UNSPECIFIED). */
+        Map<String, Integer> lostReasons
 ) {
     /**
      * A walk-in and a website lead behave very differently, so the conversion rate is

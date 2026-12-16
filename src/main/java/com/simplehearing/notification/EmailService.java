@@ -336,6 +336,11 @@ public class EmailService {
         send(to, "New task assigned: " + taskTitle, html);
     }
 
+    /** Absolute URL to a path in the web app, for links built into email bodies. */
+    public String link(String path) {
+        return props.getBaseUrl() + path;
+    }
+
     /**
      * Daily reminder digest (open inquiries for office admins, open tasks for assignees). {@code rowsHtml} is
      * pre-escaped table rows built by the caller; {@code introHtml} may contain markup and must be escaped by the caller.
