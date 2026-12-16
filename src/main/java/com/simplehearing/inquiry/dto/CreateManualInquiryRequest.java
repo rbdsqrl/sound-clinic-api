@@ -5,6 +5,8 @@ import com.simplehearing.inquiry.enums.InquiryStatus;
 import com.simplehearing.inquiry.enums.PreferredTime;
 import jakarta.validation.constraints.NotBlank;
 
+import java.util.UUID;
+
 /**
  * An inquiry entered by staff rather than submitted through the public website —
  * a walk-in at the front desk, or a call taken by hand.
@@ -27,5 +29,8 @@ public record CreateManualInquiryRequest(
         InquiryStatus status,
 
         /** How they reached the clinic. WEBSITE is rejected — that is the public form's to stamp. */
-        InquirySource source
+        InquirySource source,
+
+        /** Who handles it. Defaults to the person adding the inquiry. */
+        UUID assignedTo
 ) {}

@@ -210,6 +210,11 @@ public class InquiryController {
         inquiry.setReason(request.reason());
         inquiry.setPreferredTime(request.preferredTime());
         inquiry.setStatus(status);
+        // Whoever is handling it — the person adding it unless they pick someone else.
+        User assignee = request.assignedTo() != null
+                ? resolveAssignee(request.assignedTo(), principal.getOrgId())
+                : principal.getUser();
+        inquiry.setAssignedTo(assignee.getId());
 
         Inquiry saved = inquiryRepository.save(inquiry);
 
@@ -218,6 +223,11 @@ public class InquiryController {
                 (source == InquirySource.WALK_IN ? "Walk-in" : "Phone enquiry")
                         + " recorded by " + actorName,
                 principal.getId(), actorName);
+        if (!assignee.getId().equals(principal.getId())) {
+            addLog(saved.getId(), InquiryLogType.NOTE,
+                    "Assigned to " + assignee.getFirstName() + " " + assignee.getLastName(),
+                    principal.getId(), actorName);
+        }
 
         log.info("Manual inquiry {} added by {} — source {}, status {}",
                 saved.getId(), actorName, source, status);
@@ -385,11 +395,7 @@ public class InquiryController {
                 addLog(inquiry.getId(), InquiryLogType.NOTE, "Unassigned", principal.getId(), actorName);
             }
         } else if (request.assignedTo() != null && !request.assignedTo().equals(inquiry.getAssignedTo())) {
-            User assignee = userRepository.findById(request.assignedTo())
-                    .filter(u -> u.isActive() && Objects.equals(u.getOrgId(), inquiry.getOrgId()))
-                    .filter(u -> u.getAllRoles().stream().anyMatch(ASSIGNEE_ROLES::contains))
-                    .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST,
-                            "That person cannot be assigned inquiries"));
+            User assignee = resolveAssignee(request.assignedTo(), inquiry.getOrgId());
             inquiry.setAssignedTo(assignee.getId());
             addLog(inquiry.getId(), InquiryLogType.NOTE,
                     "Assigned to " + assignee.getFirstName() + " " + assignee.getLastName(), principal.getId(), actorName);
@@ -429,6 +435,8 @@ public class InquiryController {
             inquiry.setAppointmentNotes(request.appointmentNotes());
         }
 
+        if (!Boolean.TRUE.equals(request.clearAssignee())) claimIfUnassigned(inquiry, principal);
+
         Inquiry saved = inquiryRepository.save(inquiry);
         return ResponseEntity.ok(ApiResponse.success(InquiryResponse.from(saved)));
     }
@@ -462,12 +470,15 @@ public class InquiryController {
             @Valid @RequestBody CreateInquiryLogRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
 
-        if (!inquiryRepository.existsById(id)) {
-            throw new ResourceNotFoundException("Inquiry not found");
-        }
+        Inquiry inquiry = inquiryRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Inquiry not found"));
 
         String actorName = principal.getUser().getFirstName() + " " + principal.getUser().getLastName();
         InquiryLog log = addLog(id, request.logType(), request.notes(), principal.getId(), actorName);
+        if (inquiry.getAssignedTo() == null) {
+            claimIfUnassigned(inquiry, principal);
+            inquiryRepository.save(inquiry);
+        }
 
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(InquiryLogResponse.from(log)));
     }
@@ -534,6 +545,7 @@ public class InquiryController {
 
         // Mark inquiry as CONVERTED
         inquiry.setStatus(InquiryStatus.CONVERTED);
+        claimIfUnassigned(inquiry, principal);
         inquiryRepository.save(inquiry);
 
         // Auto-log the conversion
@@ -650,6 +662,7 @@ public class InquiryController {
         // Apply status change
         inquiry.setStatus(newStatus);
         applyLostReason(inquiry, request.lostReason());
+        claimIfUnassigned(inquiry, principal);
 
         // Log the main activity
         addLog(inquiry.getId(), logType, logMessage, principal.getId(), actorName);
@@ -739,6 +752,27 @@ public class InquiryController {
     }
 
     // ── Internal helper ───────────────────────────────────────────────────────
+
+    /** An active user of the inquiry's organisation holding an admin role — who an inquiry may be assigned to. */
+    private User resolveAssignee(UUID userId, UUID orgId) {
+        return userRepository.findById(userId)
+                .filter(u -> u.isActive() && Objects.equals(u.getOrgId(), orgId))
+                .filter(u -> u.getAllRoles().stream().anyMatch(ASSIGNEE_ROLES::contains))
+                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST,
+                        "That person cannot be assigned inquiries"));
+    }
+
+    /**
+     * The first person to act on an unassigned inquiry (a website enquiry nobody has picked up yet) becomes its
+     * assignee. Does not save the inquiry — the caller already does.
+     */
+    private void claimIfUnassigned(Inquiry inquiry, UserPrincipal principal) {
+        if (inquiry.getAssignedTo() != null) return;
+        inquiry.setAssignedTo(principal.getId());
+        String actorName = principal.getUser().getFirstName() + " " + principal.getUser().getLastName();
+        addLog(inquiry.getId(), InquiryLogType.NOTE, "Assigned to " + actorName + " (first to respond)",
+                principal.getId(), actorName);
+    }
 
     /**
      * The lost reason only means something while the inquiry is dropped/discontinued: record the one given

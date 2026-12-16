@@ -449,3 +449,6 @@ databaseChangeLog:
   - include:
       file: db/changelog/migrations/150-inquiry-assignment-followup-lost-reason.sql
       relativeToChangelogFile: false
+  - include:
+      file: db/changelog/migrations/151-backfill-inquiry-assignee.sql
+      relativeToChangelogFile: false
