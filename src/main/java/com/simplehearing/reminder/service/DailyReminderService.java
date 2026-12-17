@@ -13,7 +13,10 @@ import com.simplehearing.push.PushService;
 import com.simplehearing.task.entity.Task;
 import com.simplehearing.task.entity.TaskAssignee;
 import com.simplehearing.task.enums.TaskStatus;
+import com.simplehearing.inquiry.repository.InquiryLogRepository;
 import com.simplehearing.task.repository.TaskAssigneeRepository;
+import com.simplehearing.task.repository.TaskCommentRepository;
+import com.simplehearing.task.repository.TaskLogRepository;
 import com.simplehearing.task.repository.TaskRepository;
 import com.simplehearing.user.entity.User;
 import com.simplehearing.user.enums.Role;
@@ -59,9 +62,9 @@ public class DailyReminderService {
     static final Set<InquiryStatus> OPEN_INQUIRY_STATUSES = EnumSet.of(
             InquiryStatus.NEW, InquiryStatus.ATTEMPTED_CONTACT, InquiryStatus.CONTACTED,
             InquiryStatus.CONSULTATION_SCHEDULED, InquiryStatus.VISITED);
-    /** No reminder email for an inquiry until it is at least this old. */
+    /** No reminder email for an inquiry until its last action (update, note, call log) is at least this old. */
     static final Duration INQUIRY_REMINDER_GRACE = Duration.ofHours(24);
-    /** No reminder email for a task until it is at least this old. */
+    /** No reminder email for a task until its last action (edit, status change, comment) is at least this old. */
     static final Duration TASK_REMINDER_GRACE = Duration.ofHours(48);
     static final Set<TaskStatus> OPEN_TASK_STATUSES = EnumSet.of(TaskStatus.OPEN, TaskStatus.IN_PROGRESS);
 
@@ -76,11 +79,15 @@ public class DailyReminderService {
     private final TaskAssigneeRepository taskAssigneeRepository;
     private final EmailService emailService;
     private final PushService pushService;
+    private final InquiryLogRepository inquiryLogRepository;
+    private final TaskLogRepository taskLogRepository;
+    private final TaskCommentRepository taskCommentRepository;
 
     public DailyReminderService(OrganisationRepository organisationRepository, UserRepository userRepository,
                                 InquiryRepository inquiryRepository, TaskRepository taskRepository, LeaveRepository leaveRepository,
                                 TaskAssigneeRepository taskAssigneeRepository, EmailService emailService,
-                                PushService pushService) {
+                                PushService pushService, InquiryLogRepository inquiryLogRepository,
+                                TaskLogRepository taskLogRepository, TaskCommentRepository taskCommentRepository) {
         this.organisationRepository = organisationRepository;
         this.userRepository = userRepository;
         this.inquiryRepository = inquiryRepository;
@@ -89,6 +96,9 @@ public class DailyReminderService {
         this.taskAssigneeRepository = taskAssigneeRepository;
         this.emailService = emailService;
         this.pushService = pushService;
+        this.inquiryLogRepository = inquiryLogRepository;
+        this.taskLogRepository = taskLogRepository;
+        this.taskCommentRepository = taskCommentRepository;
     }
 
     // ── Inquiries ───────────────────────────────────────────────────────────────────────────────────────
@@ -106,9 +116,15 @@ public class DailyReminderService {
 
     private void remindOpenInquiries(Organisation org) {
         // A brand-new inquiry gets a grace period before its first reminder
+        // Only inquiries nobody has touched for a while: the last action is the latest of creation, an edit, or a log entry.
         Instant inquiryCutoff = Instant.now().minus(INQUIRY_REMINDER_GRACE);
-        List<Inquiry> open = inquiryRepository.findByOrgIdAndStatusInOrderByCreatedAtAsc(org.getId(), OPEN_INQUIRY_STATUSES)
-                .stream().filter(q -> q.getCreatedAt() == null || !q.getCreatedAt().isAfter(inquiryCutoff)).toList();
+        List<Inquiry> candidates = inquiryRepository.findByOrgIdAndStatusInOrderByCreatedAtAsc(org.getId(), OPEN_INQUIRY_STATUSES);
+        if (candidates.isEmpty()) return;
+        Map<UUID, Instant> lastLog = new HashMap<>();
+        inquiryLogRepository.lastLogByInquiryIdIn(candidates.stream().map(Inquiry::getId).toList())
+                .forEach(r -> lastLog.put(r.getItemId(), r.getLastAt()));
+        List<Inquiry> open = candidates.stream()
+                .filter(q -> idleSince(inquiryCutoff, q.getCreatedAt(), q.getUpdatedAt(), lastLog.get(q.getId()))).toList();
         if (open.isEmpty()) return;
         List<User> activeUsers = userRepository.findByOrgId(org.getId()).stream().filter(User::isActive).toList();
         List<User> owners = activeUsers.stream().filter(u -> u.getAllRoles().contains(Role.BUSINESS_OWNER)).toList();
@@ -145,7 +161,9 @@ public class DailyReminderService {
             }
             List<User> pushTo = new ArrayList<>(List.of(assignee));
             owners.stream().filter(o -> !o.getId().equals(assignee.getId())).forEach(pushTo::add);
-            sendInquiryDigest(org, e.getValue(), to, cc, assignee.getFirstName(), pushTo, zone, today, true);
+            String assigneeName = ((assignee.getFirstName() == null ? "" : assignee.getFirstName()) + " "
+                    + (assignee.getLastName() == null ? "" : assignee.getLastName())).trim();
+            sendInquiryDigest(org, e.getValue(), to, cc, assignee.getFirstName(), pushTo, zone, today, true, assigneeName);
             emails++;
         }
 
@@ -161,7 +179,7 @@ public class DailyReminderService {
                 (u.getAllRoles().contains(INQUIRY_PRIMARY_ROLE) ? to : cc).add(u.getEmail());
             }
             if (to.isEmpty()) { to.addAll(cc); cc.clear(); }
-            sendInquiryDigest(org, unassigned, to, cc, "team", recipients, zone, today, false);
+            sendInquiryDigest(org, unassigned, to, cc, "team", recipients, zone, today, false, null);
             emails++;
         }
         log.info("Queued {} inquiry reminder email(s) for org {}: {} open inquiries", emails, org.getId(), open.size());
@@ -169,7 +187,7 @@ public class DailyReminderService {
 
     private void sendInquiryDigest(Organisation org, List<Inquiry> inquiries, List<String> to, List<String> cc,
                                    String greetingName, List<User> pushRecipients, ZoneId zone, LocalDate today,
-                                   boolean assigned) {
+                                   boolean assigned, String assigneeName) {
         StringBuilder rows = new StringBuilder();
         int i = 0;
         for (Inquiry q : inquiries) {
@@ -200,8 +218,10 @@ public class DailyReminderService {
                 + (n == 1 ? "hasn't" : "haven't") + " been converted to a case or closed yet. Please follow up and update "
                 + (n == 1 ? "its" : "their") + " status.";
         if (!to.isEmpty()) {
-            emailService.sendReminderDigestToGroup(to, cc, greetingName, "Reminder: " + noun + " awaiting follow-up",
-                    "Inquiry reminder", noun + " to follow up", intro, rows.toString(), "Open Inquiries", "/inquiries", org.getName());
+            // An assignee's own digest names them: "Reminder: Asha Rao 6 open inquiries awaiting follow-up".
+            String who = assigneeName == null || assigneeName.isBlank() ? "" : assigneeName + " ";
+            emailService.sendReminderDigestToGroup(to, cc, greetingName, "Reminder: " + who + noun + " awaiting follow-up",
+                    "Inquiry reminder", who + noun + " to follow up", intro, rows.toString(), "Open Inquiries", "/inquiries", org.getName());
         }
         // Tapping the notification opens the inquiry itself when there is only one, the list otherwise.
         String path = n == 1 ? "/inquiry/" + inquiries.get(0).getId() : "/inquiries";
@@ -220,11 +240,26 @@ public class DailyReminderService {
         }
     }
 
+    /** True when none of the given moments is after the cutoff (nulls ignored) — i.e. the item has been idle long enough. */
+    private static boolean idleSince(Instant cutoff, Instant... moments) {
+        for (Instant m : moments) if (m != null && m.isAfter(cutoff)) return false;
+        return true;
+    }
+
     private void remindOpenTasks() {
         // A brand-new task gets a grace period before its first reminder
         Instant taskCutoff = Instant.now().minus(TASK_REMINDER_GRACE);
-        List<Task> open = taskRepository.findByStatusIn(OPEN_TASK_STATUSES).stream()
-                .filter(t -> t.getCreatedAt() == null || !t.getCreatedAt().isAfter(taskCutoff)).toList();
+        List<Task> candidates = taskRepository.findByStatusIn(OPEN_TASK_STATUSES);
+        if (candidates.isEmpty()) return;
+        // Last action = latest of creation, an edit/status change, an activity-log entry or a comment.
+        List<UUID> candidateIds = candidates.stream().map(Task::getId).toList();
+        Map<UUID, Instant> lastLog = new HashMap<>();
+        taskLogRepository.lastActivityByTaskIdIn(candidateIds).forEach(r -> lastLog.put(r.getItemId(), r.getLastAt()));
+        Map<UUID, Instant> lastComment = new HashMap<>();
+        taskCommentRepository.lastCommentByTaskIdIn(candidateIds).forEach(r -> lastComment.put(r.getItemId(), r.getLastAt()));
+        List<Task> open = candidates.stream()
+                .filter(t -> idleSince(taskCutoff, t.getCreatedAt(), t.getUpdatedAt(), lastLog.get(t.getId()), lastComment.get(t.getId())))
+                .toList();
         if (open.isEmpty()) return;
         Map<UUID, Task> tasksById = open.stream().collect(Collectors.toMap(Task::getId, t -> t));
         Map<UUID, List<Task>> byAssignee = new LinkedHashMap<>();
@@ -239,21 +274,78 @@ public class DailyReminderService {
         Map<UUID, User> users = userRepository.findAllById(byAssignee.keySet()).stream()
                 .collect(Collectors.toMap(User::getId, u -> u));
 
+        Set<UUID> creatorIds = open.stream().map(Task::getAssignedBy).filter(Objects::nonNull).collect(Collectors.toSet());
+        creatorIds.removeAll(users.keySet());
+        Map<UUID, User> usersById = new HashMap<>(users);
+        if (!creatorIds.isEmpty()) userRepository.findAllById(creatorIds).forEach(c -> usersById.put(c.getId(), c));
+
         int sent = 0;
         for (Map.Entry<UUID, List<Task>> e : byAssignee.entrySet()) {
             User u = users.get(e.getKey());
             if (u == null || !u.isActive()) continue;
             try {
-                remindAssignee(u, e.getValue(), orgs.get(u.getOrgId()));
+                remindAssignee(u, e.getValue(), orgs.get(u.getOrgId()), usersById);
                 sent++;
             } catch (Exception ex) {
                 log.error("Task reminder failed for user {}: {}", u.getId(), ex.getMessage(), ex);
             }
         }
         log.info("Queued task reminders for {} assignee(s)", sent);
+
+        // Business Owners get one combined digest per organisation instead of a copy of every assignee's email.
+        for (Organisation org : orgs.values()) {
+            try {
+                sendOwnerTaskDigest(org, open, byAssignee, usersById);
+            } catch (Exception ex) {
+                log.error("Owner task digest failed for org {}: {}", org.getId(), ex.getMessage(), ex);
+            }
+        }
     }
 
-    private void remindAssignee(User u, List<Task> tasks, Organisation org) {
+    private void sendOwnerTaskDigest(Organisation org, List<Task> open, Map<UUID, List<Task>> byAssignee, Map<UUID, User> usersById) {
+        List<String> to = userRepository.findByOrgId(org.getId()).stream()
+                .filter(User::isActive)
+                .filter(x -> x.getEmail() != null && !x.getEmail().isBlank())
+                .filter(x -> x.getAllRoles().contains(Role.BUSINESS_OWNER))
+                .map(User::getEmail).toList();
+        if (to.isEmpty()) return;
+
+        // This organisation's reminded tasks, with the names of their (active) assignees; overdue first.
+        Map<UUID, List<String>> namesByTask = new HashMap<>();
+        for (Map.Entry<UUID, List<Task>> e : byAssignee.entrySet()) {
+            User a = usersById.get(e.getKey());
+            if (a == null || !a.isActive() || !org.getId().equals(a.getOrgId())) continue;
+            String name = ((a.getFirstName() == null ? "" : a.getFirstName()) + " " + (a.getLastName() == null ? "" : a.getLastName())).trim();
+            for (Task t : e.getValue()) namesByTask.computeIfAbsent(t.getId(), k -> new ArrayList<>()).add(name);
+        }
+        List<Task> tasks = open.stream().filter(t -> namesByTask.containsKey(t.getId()))
+                .sorted(Comparator.comparing(Task::getDueDate, Comparator.nullsLast(Comparator.naturalOrder()))).toList();
+        if (tasks.isEmpty()) return;
+
+        LocalDate today = LocalDate.now(zoneOf(org));
+        StringBuilder rows = new StringBuilder();
+        int i = 0;
+        long overdue = 0;
+        for (Task t : tasks) {
+            if (t.getDueDate() != null && t.getDueDate().isBefore(today)) overdue++;
+            if (i >= MAX_EMAIL_ROWS) continue;
+            rows.append(row(i++, esc(t.getTitle()) + "<br/><span style=\"font-size:12px;color:#6b7280;font-weight:400;\">"
+                    + esc(String.join(", ", namesByTask.get(t.getId()))) + " · " + esc(humanise(t.getStatus().name())) + "</span>",
+                    duePhrase(t.getDueDate(), today)));
+        }
+        appendOverflow(rows, tasks.size());
+
+        int n = tasks.size();
+        String noun = n == 1 ? "1 open task" : n + " open tasks";
+        String intro = "<strong>" + noun + "</strong> across the team " + (n == 1 ? "has" : "have") + " had no activity for "
+                + TASK_REMINDER_GRACE.toHours() + " hours or more"
+                + (overdue > 0 ? " (<strong style=\"color:#dc2626;\">" + overdue + " overdue</strong>)" : "")
+                + ". Each assignee has been reminded; here is the full list.";
+        emailService.sendReminderDigestToGroup(to, List.of(), "team", "Team task reminder: " + noun + " need attention",
+                "Task reminder", "Open tasks across the team", intro, rows.toString(), "Open Tasks", "/tasks", org.getName());
+    }
+
+    private void remindAssignee(User u, List<Task> tasks, Organisation org, Map<UUID, User> usersById) {
         ZoneId zone = org == null ? ZoneId.of("UTC") : zoneOf(org);
         LocalDate today = LocalDate.now(zone);
         // Overdue first, then soonest due; tasks with no due date last.
@@ -279,8 +371,19 @@ public class DailyReminderService {
                 + ". Please open " + (n == 1 ? "it" : "each one") + " and update the details — status, progress notes or the due date — "
                 + "and mark it completed once it's done. You'll keep getting this reminder until then.";
         if (u.getEmail() != null && !u.getEmail().isBlank()) {
-            emailService.sendReminderDigest(u.getEmail(), u.getFirstName(), "Reminder: " + noun + " — please update",
-                    "Task reminder", "Please update your tasks", intro, rows.toString(), "Open Tasks", "/tasks",
+            String fullName = ((u.getFirstName() == null ? "" : u.getFirstName()) + " "
+                    + (u.getLastName() == null ? "" : u.getLastName())).trim();
+            // CC the (active, distinct) creators of these tasks; BCC the business owners. Nobody appears twice.
+            Set<String> seen = new HashSet<>(List.of(u.getEmail().toLowerCase()));
+            List<String> cc = new ArrayList<>();
+            for (Task t : tasks) {
+                User creator = t.getAssignedBy() == null ? null : usersById.get(t.getAssignedBy());
+                if (creator != null && creator.isActive() && creator.getEmail() != null && !creator.getEmail().isBlank()
+                        && seen.add(creator.getEmail().toLowerCase())) cc.add(creator.getEmail());
+            }
+            emailService.sendReminderDigestWithCopies(u.getEmail(), cc, List.of(), u.getFirstName(),
+                    "Reminder: " + noun + " — " + fullName + " — please update",
+                    "Task reminder", "Please update your tasks — " + fullName, intro, rows.toString(), "Open Tasks", "/tasks",
                     org == null ? "Simple Hearing" : org.getName());
         }
         pushService.sendToUser(u.getId(), "Please update your tasks",

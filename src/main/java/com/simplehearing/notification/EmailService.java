@@ -366,6 +366,23 @@ public class EmailService {
      * so a group sees one shared message rather than a separate copy each. Addresses are visible to all recipients.
      */
     @Async
+    public void sendReminderDigestWithCopies(String to, List<String> cc, List<String> bcc, String recipientName, String subject,
+                                             String badge, String heading, String introHtml, String rowsHtml, String ctaLabel,
+                                             String ctaPath, String orgName) {
+        Map<String, String> vars = new java.util.HashMap<>();
+        vars.put("ORG_NAME", orgName);
+        vars.put("LOGO_URL", props.getBaseUrl() + "/logo.png");
+        vars.put("BADGE", badge);
+        vars.put("HEADING", heading);
+        vars.put("RECIPIENT_NAME", recipientName);
+        vars.put("INTRO", introHtml);
+        vars.put("ROWS", rowsHtml);
+        vars.put("CTA_LABEL", ctaLabel);
+        vars.put("CTA_URL", props.getBaseUrl() + ctaPath);
+        send(List.of(to), cc, bcc, subject, fillStubs(loadTemplate("reminder-digest"), vars), null);
+    }
+
+    @Async
     public void sendReminderDigestToGroup(List<String> to, List<String> cc, String greetingName, String subject, String badge,
                                           String heading, String introHtml, String rowsHtml, String ctaLabel, String ctaPath,
                                           String orgName) {
@@ -514,6 +531,11 @@ public class EmailService {
      * @param cc         addresses copied on the one message; empty or null for none
      */
     private void send(List<String> to, List<String> cc, String subject, String htmlBody, BrevoAttachment attachment) {
+        send(to, cc, List.of(), subject, htmlBody, attachment);
+    }
+
+    /** @param bcc blind-copied addresses — invisible to the other recipients; empty or null for none */
+    private void send(List<String> to, List<String> cc, List<String> bcc, String subject, String htmlBody, BrevoAttachment attachment) {
         if (props.getApiKey() == null || props.getApiKey().isBlank()) {
             log.warn("Email skipped (BREVO_API_KEY not set) — to={} cc={} subject={}", to, cc, subject);
             return;
@@ -523,6 +545,7 @@ public class EmailService {
                 new BrevoSender(props.getFromName(), props.getFromAddress()),
                 to.stream().map(BrevoRecipient::new).toList(),
                 cc == null || cc.isEmpty() ? null : cc.stream().map(BrevoRecipient::new).toList(),
+                bcc == null || bcc.isEmpty() ? null : bcc.stream().map(BrevoRecipient::new).toList(),
                 subject,
                 htmlBody,
                 attachment != null ? List.of(attachment) : null
@@ -551,6 +574,7 @@ public class EmailService {
         BrevoSender sender,
         List<BrevoRecipient> to,
         List<BrevoRecipient> cc,
+        List<BrevoRecipient> bcc,
         String subject,
         @JsonProperty("htmlContent") String htmlContent,
         @JsonProperty("attachment") List<BrevoAttachment> attachment

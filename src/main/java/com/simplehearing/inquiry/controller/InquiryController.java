@@ -310,6 +310,23 @@ public class InquiryController {
                 inquiries.stream().map(InquiryResponse::from).toList()));
     }
 
+    // ── The caller's own appointments (dashboard + calendar badge) ────────────
+
+    @Operation(summary = "Inquiry appointments assigned to the caller within a time window")
+    @GetMapping("/my-appointments")
+    @PreAuthorize("hasAnyRole('BUSINESS_OWNER', 'CLINIC_HEAD', 'OFFICE_ADMIN')")
+    public ResponseEntity<ApiResponse<List<InquiryResponse>>> myAppointments(
+            @RequestParam Instant from,
+            @RequestParam Instant to,
+            @AuthenticationPrincipal UserPrincipal principal) {
+
+        List<InquiryResponse> rows = inquiryRepository
+                .findByOrgIdAndAssignedToAndAppointmentDateGreaterThanEqualAndAppointmentDateLessThanOrderByAppointmentDateAsc(
+                        principal.getOrgId(), principal.getId(), from, to)
+                .stream().map(InquiryResponse::from).toList();
+        return ResponseEntity.ok(ApiResponse.success(rows));
+    }
+
     // ── Get one inquiry (admin roles) ─────────────────────────────────────────
 
     @Operation(summary = "Get a single inquiry by id")

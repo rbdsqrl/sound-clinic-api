@@ -18,4 +18,7 @@ public interface TaskCommentRepository extends JpaRepository<TaskComment, UUID> 
         UUID getTaskId();
         Long getCnt();
     }
+
+    @Query("SELECT c.taskId AS itemId, MAX(c.createdAt) AS lastAt FROM TaskComment c WHERE c.taskId IN :taskIds GROUP BY c.taskId")
+    List<TaskLogRepository.LastAt> lastCommentByTaskIdIn(List<UUID> taskIds);
 }
