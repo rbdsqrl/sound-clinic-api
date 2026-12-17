@@ -61,7 +61,8 @@ public class ParentParticipationService {
                 .setParameter("org", orgId).getResultList();
 
         Map<UUID, Integer> assigned = new HashMap<>(), completed = new HashMap<>(),
-                logs = new HashMap<>(), media = new HashMap<>(), feedback = new HashMap<>();
+                logs = new HashMap<>(), media = new HashMap<>(), feedback = new HashMap<>(),
+                concerns = new HashMap<>(), reviews = new HashMap<>();
         Map<UUID, Instant> last = new HashMap<>();
 
         collect(em.createQuery(
@@ -103,6 +104,22 @@ public class ParentParticipationService {
                 .setParameter("org", orgId).setParameter("s", start).setParameter("e", end).getResultList(),
                 feedback, last);
 
+        // Concerns raised by one of the child's own parents
+        collectWithLast(em.createQuery(
+                "SELECT c.patientId, COUNT(c), MAX(c.raisedAt) FROM EnrollmentConcern c WHERE c.orgId = :org "
+                + "AND c.raisedAt >= :s AND c.raisedAt < :e "
+                + "AND c.raisedBy IN (SELECT pp.id.parentId FROM PatientParent pp WHERE pp.id.patientId = c.patientId) "
+                + "GROUP BY c.patientId")
+                .setParameter("org", orgId).setParameter("s", start).setParameter("e", end).getResultList(),
+                concerns, last);
+
+        // Review meetings where a parent submitted feedback
+        collectWithLast(em.createQuery(
+                "SELECT r.patientId, COUNT(r), MAX(r.parentFeedbackAt) FROM ReviewMeeting r WHERE r.orgId = :org "
+                + "AND r.parentFeedbackAt >= :s AND r.parentFeedbackAt < :e GROUP BY r.patientId")
+                .setParameter("org", orgId).setParameter("s", start).setParameter("e", end).getResultList(),
+                reviews, last);
+
         List<UUID> ids = patients.stream().map(r -> (UUID) r[0]).toList();
         Map<UUID, List<UUID>> parentIdsByPatient = new HashMap<>();
         Map<UUID, String> parentNames = new HashMap<>();
@@ -119,20 +136,23 @@ public class ParentParticipationService {
         }
 
         List<Row> rows = new ArrayList<>();
-        int withActivity = 0, tAssigned = 0, tCompleted = 0, tLogs = 0, tMedia = 0, tFeedback = 0;
+        int withActivity = 0, tAssigned = 0, tCompleted = 0, tLogs = 0, tMedia = 0, tFeedback = 0, tConcerns = 0, tReviews = 0;
         for (Object[] p : patients) {
             UUID id = (UUID) p[0];
             int a = assigned.getOrDefault(id, 0), c = completed.getOrDefault(id, 0),
-                    l = logs.getOrDefault(id, 0), m = media.getOrDefault(id, 0), f = feedback.getOrDefault(id, 0);
+                    l = logs.getOrDefault(id, 0), m = media.getOrDefault(id, 0), f = feedback.getOrDefault(id, 0),
+                    k = concerns.getOrDefault(id, 0), rv = reviews.getOrDefault(id, 0);
+            // Only parents who actually took part appear in the report
+            if (l + m + f + k + rv == 0) continue;
             List<String> names = parentIdsByPatient.getOrDefault(id, List.of()).stream()
                     .map(parentNames::get).filter(Objects::nonNull).sorted().toList();
             rows.add(new Row(id, ((String) p[1] + " " + (p[2] == null ? "" : p[2])).trim(), names,
-                    a, c, l, m, f, last.get(id)));
-            if (l + m + f > 0) withActivity++;
-            tAssigned += a; tCompleted += c; tLogs += l; tMedia += m; tFeedback += f;
+                    a, c, l, m, f, k, rv, last.get(id)));
+            withActivity++;
+            tAssigned += a; tCompleted += c; tLogs += l; tMedia += m; tFeedback += f; tConcerns += k; tReviews += rv;
         }
         return new ParentParticipationResponse(
-                new Totals(rows.size(), withActivity, tAssigned, tCompleted, tLogs, tMedia, tFeedback), rows);
+                new Totals(patients.size(), withActivity, tAssigned, tCompleted, tLogs, tMedia, tFeedback, tConcerns, tReviews), rows);
     }
 
     private static void collect(List<?> result, BiConsumer<UUID, Integer> sink) {

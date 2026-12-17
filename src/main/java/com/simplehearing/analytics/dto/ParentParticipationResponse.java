@@ -18,7 +18,9 @@ public record ParentParticipationResponse(Totals totals, List<Row> rows) {
             int activitiesCompleted,
             int parentActivityLogs,
             int mediaShared,
-            int sessionFeedback
+            int sessionFeedback,
+            int concernsRaised,
+            int reviewMeetingFeedback
     ) {}
 
     public record Row(
@@ -35,6 +37,10 @@ public record ParentParticipationResponse(Totals totals, List<Row> rows) {
             int mediaShared,
             /** Session feedback messages a parent wrote in the window. */
             int sessionFeedback,
+            /** Concerns a parent raised in the window. */
+            int concernsRaised,
+            /** Review meetings where a parent submitted feedback in the window. */
+            int reviewMeetingFeedback,
             /** Most recent parent action of the three kinds above in the window; null if none. */
             Instant lastParentActivityAt
     ) {}
