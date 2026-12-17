@@ -25,6 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.util.HtmlUtils;
 
 import java.time.DateTimeException;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -57,6 +59,10 @@ public class DailyReminderService {
     static final Set<InquiryStatus> OPEN_INQUIRY_STATUSES = EnumSet.of(
             InquiryStatus.NEW, InquiryStatus.ATTEMPTED_CONTACT, InquiryStatus.CONTACTED,
             InquiryStatus.CONSULTATION_SCHEDULED, InquiryStatus.VISITED);
+    /** No reminder email for an inquiry until it is at least this old. */
+    static final Duration INQUIRY_REMINDER_GRACE = Duration.ofHours(24);
+    /** No reminder email for a task until it is at least this old. */
+    static final Duration TASK_REMINDER_GRACE = Duration.ofHours(48);
     static final Set<TaskStatus> OPEN_TASK_STATUSES = EnumSet.of(TaskStatus.OPEN, TaskStatus.IN_PROGRESS);
 
     private static final int MAX_EMAIL_ROWS = 25;
@@ -99,7 +105,10 @@ public class DailyReminderService {
     }
 
     private void remindOpenInquiries(Organisation org) {
-        List<Inquiry> open = inquiryRepository.findByOrgIdAndStatusInOrderByCreatedAtAsc(org.getId(), OPEN_INQUIRY_STATUSES);
+        // A brand-new inquiry gets a grace period before its first reminder
+        Instant inquiryCutoff = Instant.now().minus(INQUIRY_REMINDER_GRACE);
+        List<Inquiry> open = inquiryRepository.findByOrgIdAndStatusInOrderByCreatedAtAsc(org.getId(), OPEN_INQUIRY_STATUSES)
+                .stream().filter(q -> q.getCreatedAt() == null || !q.getCreatedAt().isAfter(inquiryCutoff)).toList();
         if (open.isEmpty()) return;
         List<User> activeUsers = userRepository.findByOrgId(org.getId()).stream().filter(User::isActive).toList();
         List<User> owners = activeUsers.stream().filter(u -> u.getAllRoles().contains(Role.BUSINESS_OWNER)).toList();
@@ -212,7 +221,10 @@ public class DailyReminderService {
     }
 
     private void remindOpenTasks() {
-        List<Task> open = taskRepository.findByStatusIn(OPEN_TASK_STATUSES);
+        // A brand-new task gets a grace period before its first reminder
+        Instant taskCutoff = Instant.now().minus(TASK_REMINDER_GRACE);
+        List<Task> open = taskRepository.findByStatusIn(OPEN_TASK_STATUSES).stream()
+                .filter(t -> t.getCreatedAt() == null || !t.getCreatedAt().isAfter(taskCutoff)).toList();
         if (open.isEmpty()) return;
         Map<UUID, Task> tasksById = open.stream().collect(Collectors.toMap(Task::getId, t -> t));
         Map<UUID, List<Task>> byAssignee = new LinkedHashMap<>();

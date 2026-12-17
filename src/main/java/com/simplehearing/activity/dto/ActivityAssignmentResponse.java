@@ -17,6 +17,7 @@ public record ActivityAssignmentResponse(
         String assignedByName,
         UUID assignedTherapistId,
         String assignedTherapistName,
+        UUID enrollmentId,
         AssignmentStatus status,
         LocalDate startDate,
         LocalDate dueDate,
@@ -29,6 +30,6 @@ public record ActivityAssignmentResponse(
         return new ActivityAssignmentResponse(
                 a.getId(), a.getActivityId(), activityTitle, a.getPatientId(), patientName,
                 a.getAssignedBy(), assignedByName, a.getAssignedTherapistId(), assignedTherapistName,
-                a.getStatus(), a.getStartDate(), a.getDueDate(), attemptCount, a.getCreatedAt());
+                a.getEnrollmentId(), a.getStatus(), a.getStartDate(), a.getDueDate(), attemptCount, a.getCreatedAt());
     }
 }

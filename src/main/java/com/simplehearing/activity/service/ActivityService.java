@@ -6,6 +6,7 @@ import com.simplehearing.activity.enums.AssignmentStatus;
 import com.simplehearing.activity.enums.ChecklistQuestionType;
 import com.simplehearing.activity.repository.*;
 import com.simplehearing.common.exception.ApiException;
+import com.simplehearing.enrollment.repository.EnrollmentRepository;
 import com.simplehearing.common.exception.ResourceNotFoundException;
 import com.simplehearing.organisation.repository.OrganisationRepository;
 import com.simplehearing.patient.entity.Patient;
@@ -41,6 +42,7 @@ public class ActivityService {
     private final ActivityLinkedResourceRepository linkedResourceRepository;
     private final ResourceService resourceService;
     private final ActivityAssignmentRepository assignmentRepository;
+    private final EnrollmentRepository enrollmentRepository;
     private final ActivityAttemptLogRepository attemptLogRepository;
     private final ActivityAttemptAnswerRepository answerRepository;
     private final ActivityAttemptAnswerOptionRepository answerOptionRepository;
@@ -67,6 +69,7 @@ public class ActivityService {
                             ActivityAttemptAnswerRepository answerRepository,
                             ActivityAttemptAnswerOptionRepository answerOptionRepository,
                             ProgramRepository programRepository, PatientRepository patientRepository,
+                            EnrollmentRepository enrollmentRepository,
                             UserRepository userRepository, OrganisationRepository organisationRepository,
                             StorageService storageService) {
         this.activityRepository = activityRepository;
@@ -89,6 +92,7 @@ public class ActivityService {
         this.answerOptionRepository = answerOptionRepository;
         this.programRepository = programRepository;
         this.patientRepository = patientRepository;
+        this.enrollmentRepository = enrollmentRepository;
         this.userRepository = userRepository;
         this.organisationRepository = organisationRepository;
         this.storageService = storageService;
@@ -365,6 +369,7 @@ public class ActivityService {
         assignment.setPatientId(patient.getId());
         assignment.setAssignedBy(userId);
         assignment.setAssignedTherapistId(req.assignedTherapistId());
+        assignment.setEnrollmentId(validEnrollmentId(req.enrollmentId(), orgId, patient.getId()));
         LocalDate start = req.startDate() != null ? req.startDate() : LocalDate.now();
         assignment.setStartDate(start);
         if (activity.getDurationWeeks() != null) {
@@ -372,6 +377,22 @@ public class ActivityService {
         }
         ActivityAssignment saved = assignmentRepository.save(assignment);
         return toAssignmentResponse(saved);
+    }
+
+    /** The therapy must belong to the same case (and org) as the assignment; null clears the link. */
+    private UUID validEnrollmentId(UUID enrollmentId, UUID orgId, UUID patientId) {
+        if (enrollmentId == null) return null;
+        boolean ok = enrollmentRepository.findByOrgIdAndPatientIdOrderByCreatedAtDesc(orgId, patientId).stream()
+                .anyMatch(e -> e.getId().equals(enrollmentId));
+        if (!ok) throw new ApiException(HttpStatus.BAD_REQUEST, "That therapy doesn't belong to this case");
+        return enrollmentId;
+    }
+
+    @Transactional
+    public ActivityAssignmentResponse updateAssignmentEnrollment(UUID assignmentId, UUID orgId, UUID enrollmentId) {
+        ActivityAssignment assignment = requireOwnedAssignment(assignmentId, orgId);
+        assignment.setEnrollmentId(validEnrollmentId(enrollmentId, orgId, assignment.getPatientId()));
+        return toAssignmentResponse(assignmentRepository.save(assignment));
     }
 
     public List<ActivityAssignmentResponse> listAssignmentsForPatient(UUID orgId, UUID patientId) {

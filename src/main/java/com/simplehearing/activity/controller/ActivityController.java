@@ -202,6 +202,16 @@ public class ActivityController {
                 activityService.listAssignmentsForPatient(principal.getOrgId(), patientId)));
     }
 
+    @Operation(summary = "Link an assignment to a therapy (or clear the link)")
+    @PatchMapping("/assignments/{assignmentId}/enrollment")
+    @PreAuthorize("hasAnyRole(" + STAFF_ROLES + ")")
+    public ResponseEntity<ApiResponse<ActivityAssignmentResponse>> updateEnrollment(
+            @PathVariable UUID assignmentId, @RequestBody UpdateAssignmentEnrollmentRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.success(
+                activityService.updateAssignmentEnrollment(assignmentId, principal.getOrgId(), request.enrollmentId())));
+    }
+
     @Operation(summary = "Update an assignment's status")
     @PatchMapping("/assignments/{assignmentId}/status")
     @PreAuthorize("hasAnyRole(" + STAFF_ROLES + ")")

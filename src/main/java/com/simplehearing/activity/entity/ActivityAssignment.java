@@ -32,6 +32,10 @@ public class ActivityAssignment {
     @Column(name = "assigned_therapist_id")
     private UUID assignedTherapistId;
 
+    /** The therapy (enrollment) this home activity belongs to; null when it isn't tied to one. */
+    @Column(name = "enrollment_id")
+    private UUID enrollmentId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private AssignmentStatus status = AssignmentStatus.ASSIGNED;
@@ -63,6 +67,8 @@ public class ActivityAssignment {
     public void setAssignedBy(UUID assignedBy) { this.assignedBy = assignedBy; }
     public UUID getAssignedTherapistId() { return assignedTherapistId; }
     public void setAssignedTherapistId(UUID assignedTherapistId) { this.assignedTherapistId = assignedTherapistId; }
+    public UUID getEnrollmentId() { return enrollmentId; }
+    public void setEnrollmentId(UUID enrollmentId) { this.enrollmentId = enrollmentId; }
     public AssignmentStatus getStatus() { return status; }
     public void setStatus(AssignmentStatus status) { this.status = status; }
     public LocalDate getStartDate() { return startDate; }

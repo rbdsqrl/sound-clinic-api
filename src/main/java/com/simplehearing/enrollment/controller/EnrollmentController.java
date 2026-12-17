@@ -82,6 +82,7 @@ public class EnrollmentController {
     private final SubscriptionRepository subscriptionRepository;
     private final ProgramRepository programRepository;
     private final PatientRepository patientRepository;
+    private final com.simplehearing.enrollment.service.EnrollmentPlanPdfService enrollmentPlanPdfService;
     private final UserRepository userRepository;
     private final ClinicRepository clinicRepository;
     private final LeaveRepository leaveRepository;
@@ -99,6 +100,7 @@ public class EnrollmentController {
             SubscriptionRepository subscriptionRepository,
             ProgramRepository programRepository,
             PatientRepository patientRepository,
+            com.simplehearing.enrollment.service.EnrollmentPlanPdfService enrollmentPlanPdfService,
             UserRepository userRepository,
             ClinicRepository clinicRepository,
             LeaveRepository leaveRepository,
@@ -114,6 +116,7 @@ public class EnrollmentController {
         this.subscriptionRepository = subscriptionRepository;
         this.programRepository = programRepository;
         this.patientRepository = patientRepository;
+        this.enrollmentPlanPdfService = enrollmentPlanPdfService;
         this.userRepository = userRepository;
         this.clinicRepository = clinicRepository;
         this.leaveRepository = leaveRepository;
@@ -207,6 +210,22 @@ public class EnrollmentController {
 
         List<EnrollmentResponse> result = enrichEnrollments(enrollments);
         return ResponseEntity.ok(ApiResponse.success(result));
+    }
+
+    // ── Therapy plan PDF ──────────────────────────────────────────────────────
+
+    @Operation(summary = "Download a simple PDF plan for one therapy",
+               description = "The therapy's schedule and therapist, its IEP goals and the home activities linked to it. "
+                           + "Built fresh on every call from live data — nothing is stored.")
+    @GetMapping("/{id}/plan-pdf")
+    @PreAuthorize("hasAnyRole('BUSINESS_OWNER', 'CLINIC_HEAD', 'THERAPIST', 'PARENT', 'OFFICE_ADMIN')")
+    public ResponseEntity<byte[]> planPdf(@PathVariable UUID id, @AuthenticationPrincipal UserPrincipal principal) {
+        var pdf = enrollmentPlanPdfService.generate(id, principal);
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + pdf.filename() + "\"")
+                .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+                .body(pdf.bytes());
     }
 
     // ── Schedule preview ──────────────────────────────────────────────────────
