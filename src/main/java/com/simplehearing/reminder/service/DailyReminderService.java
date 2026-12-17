@@ -331,7 +331,7 @@ public class DailyReminderService {
             if (i >= MAX_EMAIL_ROWS) continue;
             rows.append(row(i++, esc(t.getTitle()) + "<br/><span style=\"font-size:12px;color:#6b7280;font-weight:400;\">"
                     + esc(String.join(", ", namesByTask.get(t.getId()))) + " · " + esc(humanise(t.getStatus().name())) + "</span>",
-                    duePhrase(t.getDueDate(), today)));
+                    duePhrase(t.getDueDate(), today), emailService.link("/tasks?task=" + t.getId())));
         }
         appendOverflow(rows, tasks.size());
 
@@ -360,7 +360,8 @@ public class DailyReminderService {
             if (t.getDueDate() != null && t.getDueDate().isBefore(today)) overdue++;
             if (i >= MAX_EMAIL_ROWS) continue;
             rows.append(row(i++, esc(t.getTitle()) + "<br/><span style=\"font-size:12px;color:#6b7280;font-weight:400;\">"
-                    + esc(humanise(t.getStatus().name())) + "</span>", duePhrase(t.getDueDate(), today)));
+                    + esc(humanise(t.getStatus().name())) + "</span>", duePhrase(t.getDueDate(), today),
+                    emailService.link("/tasks?task=" + t.getId())));
         }
         appendOverflow(rows, tasks.size());
 
