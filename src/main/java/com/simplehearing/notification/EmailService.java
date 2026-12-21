@@ -475,18 +475,31 @@ public class EmailService {
     /** Minutes of a meeting were recorded — every staff member in the org gets notified,
      *  whether or not they attended. */
     @Async
-    public void sendMomNotification(List<String> recipients, String authorName, String title, String orgName) {
+    public void sendMomNotification(List<String> recipients, String authorName, String title, String body, String orgName) {
         Map<String, String> vars = new java.util.HashMap<>();
         vars.put("ORG_NAME", orgName);
         vars.put("LOGO_URL", props.getBaseUrl() + "/logo.png");
         vars.put("AUTHOR_NAME", authorName);
         vars.put("TITLE", title);
+        vars.put("BODY_HTML", momBodyToHtml(body));
         vars.put("FEED_URL", props.getBaseUrl() + "/feed?tab=mom");
         String html = fillStubs(loadTemplate("mom-published"), vars);
         String subject = "Minutes of Meeting — " + title;
         for (String to : recipients) {
             send(to, subject, html);
         }
+    }
+
+    /** Turns a MoM body (plain text or rich-text HTML) into escaped HTML that keeps line breaks. */
+    private static String momBodyToHtml(String body) {
+        if (body == null || body.isBlank()) return "";
+        String text = body.replaceAll("(?i)<br\\s*/?>|</p>|</li>|</div>|</h[1-6]>", "\n")
+                .replaceAll("(?i)<li[^>]*>", "• ")
+                .replaceAll("<[^>]*>", "")
+                .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+                .replaceAll("\n{3,}", "\n\n")
+                .trim();
+        return org.springframework.web.util.HtmlUtils.htmlEscape(text).replace("\n", "<br>");
     }
 
     /** Sends an already-built HTML report (daily session reports) — one mail per recipient so addresses aren't shared. */

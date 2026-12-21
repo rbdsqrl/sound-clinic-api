@@ -484,7 +484,7 @@ public class FeedController {
                     .map(User::getEmail)
                     .toList();
             if (!staffEmails.isEmpty()) {
-                emailService.sendMomNotification(staffEmails, authorName, post.getTitle(), orgName);
+                emailService.sendMomNotification(staffEmails, authorName, post.getTitle(), post.getBody(), orgName);
             }
             return;
         }
