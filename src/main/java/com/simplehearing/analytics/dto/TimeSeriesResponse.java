@@ -39,7 +39,9 @@ public record TimeSeriesResponse(
             int       sessionNumber,
             /** 0-100, the therapist's score for the session. */
             int       performanceScore,
-            boolean   adHoc
+            boolean   adHoc,
+            /** The therapy (program) the session belongs to, or null when it can't be resolved. */
+            String    therapy
     ) {}
 
     /**

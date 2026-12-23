@@ -914,6 +914,24 @@ public class AnalyticsService {
 
     // ── Assembly ─────────────────────────────────────────────────────────────
 
+    /** Enrollment id → therapy (program) name, resolved in bulk. Enrollments with no resolvable program are left out. */
+    private Map<UUID, String> therapyNamesByEnrollment(Set<UUID> enrollmentIds) {
+        if (enrollmentIds.isEmpty()) return Map.of();
+        List<Enrollment> enrollments = enrollmentRepository.findAllById(enrollmentIds);
+        Map<UUID, UUID> programBySubscription = subscriptionRepository.findAllById(
+                        enrollments.stream().map(Enrollment::getSubscriptionId).collect(Collectors.toSet())).stream()
+                .collect(Collectors.toMap(Subscription::getId, Subscription::getProgramId));
+        Map<UUID, String> names = programRepository.findAllById(new HashSet<>(programBySubscription.values())).stream()
+                .collect(Collectors.toMap(Program::getId, Program::getName));
+        Map<UUID, String> out = new HashMap<>();
+        for (Enrollment e : enrollments) {
+            UUID programId = programBySubscription.get(e.getSubscriptionId());
+            String name = programId != null ? names.get(programId) : null;
+            if (name != null) out.put(e.getId(), name);
+        }
+        return out;
+    }
+
     /** The raw rows a series is folded from. */
     private record Inputs(List<TherapySession> sessions,
                           List<IEPGoalProgress> progress,
@@ -1101,13 +1119,15 @@ public class AnalyticsService {
                 parentFeedbackCount);
 
         // Raw per-session scores, in the order they were delivered.
+        Map<UUID, String> therapyByEnrollment = therapyNamesByEnrollment(
+                in.sessions().stream().map(TherapySession::getEnrollmentId).filter(java.util.Objects::nonNull).collect(Collectors.toSet()));
         List<TimeSeriesResponse.SessionPoint> sessionPoints = in.sessions().stream()
                 .filter(x -> x.getPerformanceScore() != null)
                 .sorted(Comparator.comparing(TherapySession::getSessionDate)
                         .thenComparing(TherapySession::getSessionNumber))
                 .map(x -> new TimeSeriesResponse.SessionPoint(
                         x.getId(), x.getSessionDate(), x.getSessionNumber(),
-                        x.getPerformanceScore(), x.isAdHoc()))
+                        x.getPerformanceScore(), x.isAdHoc(), therapyByEnrollment.get(x.getEnrollmentId())))
                 .toList();
 
         int sessionsMoved   = (int) in.sessions().stream().filter(x -> x.getRescheduleCount() > 0).count();
