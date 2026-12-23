@@ -14,9 +14,8 @@ public record CaseSummaryResponse(
         int sessionsAttended,
         int sessionsUpcoming,
         int sessionsCancelled,
-        int membersAssigned,
+        int therapyCount,
         int activitiesAssigned,
-        int checklistFilled,
         int ltGoals,
         String paymentStatus
 ) {}

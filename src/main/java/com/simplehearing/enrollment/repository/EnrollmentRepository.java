@@ -72,4 +72,10 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, UUID> {
     List<Enrollment> findAwaitingRenewalDecision(@Param("orgId") java.util.UUID orgId,
                                                  @Param("from") java.time.LocalDate from,
                                                  @Param("to") java.time.LocalDate to);
+
+    /** (patientId, distinct therapies) across each given patient's active enrollments — the Cases tab's "Therapies" column. */
+    @Query("SELECT e.patientId, COUNT(DISTINCT s.programId) FROM Enrollment e, Subscription s "
+         + "WHERE e.subscriptionId = s.id AND e.orgId = :orgId AND e.patientId IN :ids "
+         + "AND e.status = com.simplehearing.enrollment.enums.EnrollmentStatus.ACTIVE GROUP BY e.patientId")
+    List<Object[]> countActiveTherapiesByPatientIds(@Param("orgId") UUID orgId, @Param("ids") java.util.Collection<UUID> ids);
 }

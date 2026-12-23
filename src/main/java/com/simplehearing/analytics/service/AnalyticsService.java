@@ -490,15 +490,11 @@ public class AnalyticsService {
         Map<UUID, Integer> upcoming = toCountMap(
                 sessionRepository.countUpcomingByPatient(orgId, today, today.plusDays(MAX_WINDOW_DAYS)));
 
-        // Members assigned — active therapist-patient links.
-        Map<UUID, Integer> membersAssigned = toCountMap(therapistPatientRepository.countActiveByPatientIds(patientIds));
+        // Therapies — distinct programs across the case's active enrollments.
+        Map<UUID, Integer> therapyCount = toCountMap(enrollmentRepository.countActiveTherapiesByPatientIds(orgId, patientIds));
 
         // Activities assigned, grouped via assignment -> patient.
         Map<UUID, Integer> activitiesAssigned = toCountMap(activityAssignmentRepository.countByPatient(orgId));
-
-        // Checklist-filled — sessions in the window whose per-session feedback checklist was
-        // actually engaged with, per patient.
-        Map<UUID, Integer> checklistFilled = toCountMap(sessionRepository.countChecklistFilledByPatient(orgId, from, to));
 
         // LT goals — goal count per patient, resolved via their IEP plans.
         Map<UUID, Integer> ltGoals = toCountMap(goalRepository.countByPatient(orgId));
@@ -516,9 +512,8 @@ public class AnalyticsService {
                         attended.getOrDefault(p.getId(), 0),
                         upcoming.getOrDefault(p.getId(), 0),
                         cancelled.getOrDefault(p.getId(), 0),
-                        membersAssigned.getOrDefault(p.getId(), 0),
+                        therapyCount.getOrDefault(p.getId(), 0),
                         activitiesAssigned.getOrDefault(p.getId(), 0),
-                        checklistFilled.getOrDefault(p.getId(), 0),
                         ltGoals.getOrDefault(p.getId(), 0),
                         paymentStatus.get(p.getId())))
                 .toList();
