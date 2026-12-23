@@ -27,7 +27,8 @@ public record InquiryResponse(
         LocalDate followUpDate,
         InquiryLostReason lostReason,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        Instant closedAt
 ) {
     public static InquiryResponse from(Inquiry inquiry) {
         return new InquiryResponse(
@@ -47,7 +48,8 @@ public record InquiryResponse(
                 inquiry.getFollowUpDate(),
                 inquiry.getLostReason(),
                 inquiry.getCreatedAt(),
-                inquiry.getUpdatedAt()
+                inquiry.getUpdatedAt(),
+                inquiry.getClosedAt()
         );
     }
 }

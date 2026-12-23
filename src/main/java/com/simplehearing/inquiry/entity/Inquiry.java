@@ -73,6 +73,10 @@ public class Inquiry {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    /** When the inquiry reached a closing status (converted, discontinued or dropped) — null while it is open. */
+    @Column(name = "closed_at")
+    private Instant closedAt;
+
     public Inquiry() {}
 
     public UUID getId() { return id; }
@@ -92,7 +96,19 @@ public class Inquiry {
     public void setSource(InquirySource source) { this.source = source; }
 
     public InquiryStatus getStatus() { return status; }
-    public void setStatus(InquiryStatus status) { this.status = status; }
+    /** Moving into a closing status stamps {@code closedAt}; moving back to an open one (a reopen) clears it. */
+    public void setStatus(InquiryStatus status) {
+        boolean wasClosed = isClosed(this.status);
+        boolean nowClosed = isClosed(status);
+        if (nowClosed && !wasClosed) this.closedAt = Instant.now();
+        else if (!nowClosed) this.closedAt = null;
+        this.status = status;
+    }
+    public Instant getClosedAt() { return closedAt; }
+
+    private static boolean isClosed(InquiryStatus s) {
+        return s == InquiryStatus.CONVERTED || s == InquiryStatus.DISCONTINUED || s == InquiryStatus.DROPPED;
+    }
     public String getAdminNotes() { return adminNotes; }
     public void setAdminNotes(String adminNotes) { this.adminNotes = adminNotes; }
     public Instant getAppointmentDate() { return appointmentDate; }

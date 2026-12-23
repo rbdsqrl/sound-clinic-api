@@ -458,3 +458,6 @@ databaseChangeLog:
   - include:
       file: db/changelog/migrations/153-shared-media-reply-to.sql
       relativeToChangelogFile: false
+  - include:
+      file: db/changelog/migrations/154-inquiry-closed-at.sql
+      relativeToChangelogFile: false
