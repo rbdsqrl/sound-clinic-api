@@ -93,6 +93,7 @@ public class SharedMediaController {
             @PathVariable UUID patientId,
             @RequestParam(value = "file", required = false) MultipartFile file,
             @RequestParam(value = "note", required = false) String note,
+            @RequestParam(value = "replyTo", required = false) UUID replyTo,
             @AuthenticationPrincipal UserPrincipal principal) throws IOException {
 
         Patient patient = requireAccessible(patientId, principal);
@@ -106,6 +107,14 @@ public class SharedMediaController {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Unsupported file type — videos, images and documents (PDF, Word, Excel, PowerPoint, text) are supported");
         }
 
+        if (replyTo != null) {
+            SharedMedia original = sharedMediaRepository.findById(replyTo)
+                    .orElseThrow(() -> new ResourceNotFoundException("Shared media not found"));
+            if (!original.getPatientId().equals(patient.getId())) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "You can only reply to a post about the same child");
+            }
+        }
+
         User actor = principal.getUser();
         SharedMediaDirection direction = actor.hasRole(Role.PARENT)
                 ? SharedMediaDirection.PARENT_TO_CLINIC
@@ -117,6 +126,7 @@ public class SharedMediaController {
         media.setUploadedBy(principal.getId());
         media.setDirection(direction);
         media.setNote(hasNote ? note : null);
+        media.setReplyToId(replyTo);
 
         if (hasFile) {
             String url = storageService.store(file, "shared-media/" + patientId);
@@ -128,10 +138,8 @@ public class SharedMediaController {
 
         SharedMedia saved = sharedMediaRepository.save(media);
         notifyRecipients(saved, patient, actor);
-        String presignedUrl = saved.getFileUrl() != null ? storageService.presign(saved.getFileUrl(), Duration.ofHours(1)) : null;
-
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(
-                SharedMediaResponse.from(saved, actor.getFirstName() + " " + actor.getLastName(), actor.getRole(), actor.customRoleOrNull(), presignedUrl, null, null)));
+                mapper.toResponses(List.of(saved), Map.of()).get(0)));
     }
 
     @Operation(summary = "Mark a shared post as read — only counts when the caller is its intended recipient (the parent for a clinic post, an assigned therapist for a family post); anyone else just gets the post back unchanged")
@@ -214,7 +222,8 @@ public class SharedMediaController {
             if (to.isEmpty()) return;
             String orgName = organisationRepository.findById(patient.getOrgId()).map(o -> o.getName()).orElse("Simple Hearing");
             emailService.sendSharedMediaNotification(to, author.getFirstName() + " " + author.getLastName(),
-                    patient.getFirstName(), media.getNote(), media.getFileUrl() != null, patient.getId().toString(), media.getId().toString(), orgName);
+                    patient.getFirstName(), media.getNote(), media.getFileUrl() != null, patient.getId().toString(), media.getId().toString(), orgName,
+                    media.getReplyToId() != null);
         } catch (RuntimeException e) {
             // A failed email must never fail the share itself.
             org.slf4j.LoggerFactory.getLogger(SharedMediaController.class).warn("Shared-media notification failed", e);

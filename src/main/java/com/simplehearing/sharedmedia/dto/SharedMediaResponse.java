@@ -29,10 +29,15 @@ public record SharedMediaResponse(
         Instant readAt,
         UUID readById,
         String readByName,
-        String patientName
+        String patientName,
+        UUID replyToId,
+        String replyToAuthor,
+        String replyToSnippet,
+        boolean replyToDeleted
 ) {
     public static SharedMediaResponse from(SharedMedia m, String uploaderName, Role uploaderRole, String uploaderCustomRole,
-                                           String presignedUrl, String readByName, String patientName) {
+                                           String presignedUrl, String readByName, String patientName,
+                                           String replyToAuthor, String replyToSnippet, boolean replyToDeleted) {
         return new SharedMediaResponse(
                 m.getId(),
                 m.getPatientId(),
@@ -50,7 +55,11 @@ public record SharedMediaResponse(
                 m.getReadAt(),
                 m.getReadBy(),
                 readByName,
-                patientName
+                patientName,
+                m.getReplyToId(),
+                replyToAuthor,
+                replyToSnippet,
+                replyToDeleted
         );
     }
 }

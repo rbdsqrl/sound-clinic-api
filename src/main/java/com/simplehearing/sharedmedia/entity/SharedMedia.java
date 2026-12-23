@@ -54,6 +54,10 @@ public class SharedMedia {
     @Column(name = "read_by")
     private UUID readBy;
 
+    /** The post this one replies to — null for a standalone post. */
+    @Column(name = "reply_to_id")
+    private UUID replyToId;
+
     public SharedMedia() {}
 
     public UUID getId()                                        { return id; }
@@ -80,4 +84,6 @@ public class SharedMedia {
     public void setReadAt(Instant v)                           { this.readAt = v; }
     public UUID getReadBy()                                    { return readBy; }
     public void setReadBy(UUID v)                              { this.readBy = v; }
+    public UUID getReplyToId()                                 { return replyToId; }
+    public void setReplyToId(UUID v)                           { this.replyToId = v; }
 }
