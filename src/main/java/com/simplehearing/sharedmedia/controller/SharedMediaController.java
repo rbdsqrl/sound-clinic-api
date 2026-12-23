@@ -47,6 +47,8 @@ public class SharedMediaController {
     private final UserRepository userRepository;
     private final StorageService storageService;
     private final SharedMediaMapper mapper;
+    private final com.simplehearing.notification.EmailService emailService;
+    private final com.simplehearing.organisation.repository.OrganisationRepository organisationRepository;
 
     public SharedMediaController(SharedMediaRepository sharedMediaRepository,
                                   PatientRepository patientRepository,
@@ -54,7 +56,9 @@ public class SharedMediaController {
                                   TherapistPatientRepository therapistPatientRepository,
                                   UserRepository userRepository,
                                   StorageService storageService,
-                                  SharedMediaMapper mapper) {
+                                  SharedMediaMapper mapper,
+                                  com.simplehearing.notification.EmailService emailService,
+                                  com.simplehearing.organisation.repository.OrganisationRepository organisationRepository) {
         this.sharedMediaRepository = sharedMediaRepository;
         this.patientRepository = patientRepository;
         this.patientParentRepository = patientParentRepository;
@@ -62,6 +66,8 @@ public class SharedMediaController {
         this.userRepository = userRepository;
         this.storageService = storageService;
         this.mapper = mapper;
+        this.emailService = emailService;
+        this.organisationRepository = organisationRepository;
     }
 
     @Operation(summary = "List files/notes shared between the parent and the care team for a patient")
@@ -121,6 +127,7 @@ public class SharedMediaController {
         }
 
         SharedMedia saved = sharedMediaRepository.save(media);
+        notifyRecipients(saved, patient, actor);
         String presignedUrl = saved.getFileUrl() != null ? storageService.presign(saved.getFileUrl(), Duration.ofHours(1)) : null;
 
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(
@@ -185,6 +192,33 @@ public class SharedMediaController {
         sharedMediaRepository.delete(media);
 
         return ResponseEntity.noContent().build();
+    }
+
+    /** Emails the other side: the child's parents for a clinic post, the assigned therapists for a family post. */
+    private void notifyRecipients(SharedMedia media, Patient patient, User author) {
+        try {
+            List<UUID> recipientIds;
+            if (media.getDirection() == SharedMediaDirection.CLINIC_TO_PARENT) {
+                recipientIds = patientParentRepository.findById_PatientId(patient.getId()).stream()
+                        .map(pp -> pp.getId().getParentId()).toList();
+            } else {
+                recipientIds = therapistPatientRepository.findByPatientIdAndIsActive(patient.getId(), true).stream()
+                        .map(tp -> tp.getTherapistId()).toList();
+            }
+            List<String> to = userRepository.findAllById(recipientIds).stream()
+                    .filter(User::isActive)
+                    .filter(u -> !u.getId().equals(author.getId()))
+                    .map(User::getEmail)
+                    .filter(StringUtils::hasText)
+                    .toList();
+            if (to.isEmpty()) return;
+            String orgName = organisationRepository.findById(patient.getOrgId()).map(o -> o.getName()).orElse("Simple Hearing");
+            emailService.sendSharedMediaNotification(to, author.getFirstName() + " " + author.getLastName(),
+                    patient.getFirstName(), media.getNote(), media.getFileUrl() != null, patient.getId().toString(), media.getId().toString(), orgName);
+        } catch (RuntimeException e) {
+            // A failed email must never fail the share itself.
+            org.slf4j.LoggerFactory.getLogger(SharedMediaController.class).warn("Shared-media notification failed", e);
+        }
     }
 
     // ── Content type allowlist ────────────────────────────────────────────────────

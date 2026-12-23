@@ -472,6 +472,37 @@ public class EmailService {
         }
     }
 
+    /** A file or note was shared on a child's Media & Notes board — the other side (parents for a clinic post,
+     *  assigned therapists for a family post) is told. {@code snippet} is plain text and is escaped here. */
+    @Async
+    public void sendSharedMediaNotification(List<String> recipients, String authorName, String patientName,
+                                            String snippet, boolean hasFile, String patientId, String mediaId, String orgName) {
+        Map<String, String> vars = new java.util.HashMap<>();
+        vars.put("ORG_NAME", orgName);
+        vars.put("LOGO_URL", props.getBaseUrl() + "/logo.png");
+        vars.put("AUTHOR_NAME", authorName);
+        vars.put("PATIENT_NAME", patientName);
+        vars.put("HEADING", "New " + (hasFile ? "file or note" : "note") + " for " + patientName);
+        String text = snippet == null ? "" : snippet.trim();
+        boolean truncated = text.length() > 160;
+        if (truncated) text = text.substring(0, 160).stripTrailing() + "…";
+        String escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>");
+        String noteUrl = props.getBaseUrl() + "/patients/" + patientId + "?tab=media-notes&media=" + mediaId;
+        // The note is ellipsised; "View more" (shown when it was cut, or there is a file) opens the note on the website.
+        String more = (truncated || hasFile)
+                ? " <a href=\"" + noteUrl + "\" style=\"color:#1d4ed8;text-decoration:none;font-weight:600;white-space:nowrap;\">" + (truncated ? "View more" : "View file") + "</a>"
+                : "";
+        vars.put("SNIPPET_ROW", !text.isEmpty() || hasFile
+                ? "<p style=\"margin:0 0 24px;font-size:14px;color:#6b7280;line-height:1.6;\">" + escaped + more + "</p>"
+                : "");
+        vars.put("PATIENT_URL", noteUrl);
+        String html = fillStubs(loadTemplate("shared-media-posted"), vars);
+        String subject = "New note about " + patientName + " — " + authorName;
+        for (String to : recipients) {
+            send(to, subject, html);
+        }
+    }
+
     /** Minutes of a meeting were recorded — every staff member in the org gets notified,
      *  whether or not they attended. */
     @Async
