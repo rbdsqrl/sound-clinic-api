@@ -461,3 +461,6 @@ databaseChangeLog:
   - include:
       file: db/changelog/migrations/154-inquiry-closed-at.sql
       relativeToChangelogFile: false
+  - include:
+      file: db/changelog/migrations/155-inquiry-closed-at-from-activity-log.sql
+      relativeToChangelogFile: false
