@@ -19,6 +19,7 @@ Developer context for AI assistants working on this codebase.
 | API Docs       | SpringDoc / Swagger UI              |
 | JSON           | Jackson (camelCase, NON_NULL)       |
 | PDF generation | OpenPDF 2.0.3 (LGPL/MPL, iText-4-compatible `com.lowagie.text` API) — used for discharge reports |
+| Excel export   | Apache POI 5.3.0 (`poi-ooxml`) — analytics workbook with native charts |
 
 ---
 
@@ -282,6 +283,8 @@ All responses are wrapped: `{ "success": true, "data": ..., "timestamp": "..." }
 | GET      | `/api/v1/analytics/session-heatmap`     | BUSINESS_OWNER, CLINIC_HEAD                     | Session count per day in the window — powers the calendar heatmap |
 | GET      | `/api/v1/analytics/cases`               | BUSINESS_OWNER, CLINIC_HEAD                     | One row per active patient — sessions, members/activities assigned, checklist fills, LT goals, payment status |
 | GET      | `/api/v1/analytics/cases/trends`        | BUSINESS_OWNER, CLINIC_HEAD, OFFICE_ADMIN       | Trend buckets for every active case in one batched call — feeds the Cases tab's multi-case chart (replaces one `/patients/{id}/progress` request per case) |
+| GET      | `/api/v1/attendance/pending-checkout`   | All staff                                       | The caller's latest earlier-day record still CHECKED_IN (never checked out), or null — the website shows a warning on the attendance page |
+| GET      | `/api/v1/analytics/export`              | BUSINESS_OWNER, CLINIC_HEAD, OFFICE_ADMIN       | Excel workbook (`from`/`to`, max 366 days) — sheets Summary, Therapists, Children, Therapist x Child, Progress Trend, Sessions with native charts; built by `AnalyticsExportService` (Apache POI) from the same `AnalyticsService` queries the tabs use |
 | GET      | `/api/v1/analytics/members`             | BUSINESS_OWNER, CLINIC_HEAD                     | One row per therapist — cases/activities assigned, activities created, sessions cancelled, IEP plans |
 | GET      | `/api/v1/analytics/sessions`            | BUSINESS_OWNER, CLINIC_HEAD                     | Flat session log + KPI strip for the Schedule tab, optionally filtered by patientId/therapistId/programId |
 | GET      | `/api/v1/users/assignable`              | BUSINESS_OWNER, CLINIC_HEAD, THERAPIST, OFFICE_ADMIN | Staff names + roles for assignee pickers; optional `role` param scopes to one role (e.g. the review-meeting Clinic-Head picker) |

@@ -231,6 +231,18 @@ public class AttendanceService {
                 .orElse(null);
     }
 
+    // ── An earlier day left without a check-out ───────────────────────────────
+
+    /** The caller's most recent earlier-day record that was never checked out, or null. */
+    @Transactional(readOnly = true)
+    public AttendanceResponse getPendingCheckout(UserPrincipal principal) {
+        return attendanceRepository
+                .findFirstByUserIdAndStatusAndAttendanceDateBeforeOrderByAttendanceDateDesc(
+                        principal.getId(), AttendanceStatus.CHECKED_IN, LocalDate.now())
+                .map(a -> enrich(List.of(a)).get(0))
+                .orElse(null);
+    }
+
     // ── Retry verification on today's record ─────────────────────────────────
 
     public AttendanceResponse verifyToday(VerifyAttendanceRequest request, UserPrincipal principal) {

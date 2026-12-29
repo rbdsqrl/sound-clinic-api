@@ -11,6 +11,7 @@ import com.simplehearing.analytics.dto.OrgSnapshotResponse;
 import com.simplehearing.analytics.dto.ScheduleResponse;
 import com.simplehearing.analytics.dto.TimeSeriesResponse;
 import com.simplehearing.analytics.enums.Granularity;
+import com.simplehearing.analytics.service.AnalyticsExportService;
 import com.simplehearing.analytics.service.AnalyticsService;
 import com.simplehearing.auth.security.UserPrincipal;
 import com.simplehearing.common.dto.ApiResponse;
@@ -54,6 +55,7 @@ import java.util.UUID;
 public class AnalyticsController {
 
     private final AnalyticsService analyticsService;
+    private final AnalyticsExportService exportService;
     private final PatientParentRepository patientParentRepository;
     private final EnrollmentRepository enrollmentRepository;
     private final SuccessCriteriaService successCriteriaService;
@@ -61,11 +63,13 @@ public class AnalyticsController {
 
     public AnalyticsController(
             AnalyticsService analyticsService,
+            AnalyticsExportService exportService,
             PatientParentRepository patientParentRepository,
             EnrollmentRepository enrollmentRepository,
             SuccessCriteriaService successCriteriaService,
             com.simplehearing.evidence.service.EvidenceAnalyticsService evidenceAnalyticsService) {
         this.analyticsService = analyticsService;
+        this.exportService = exportService;
         this.patientParentRepository = patientParentRepository;
         this.enrollmentRepository = enrollmentRepository;
         this.successCriteriaService = successCriteriaService;
@@ -245,6 +249,22 @@ public class AnalyticsController {
             @AuthenticationPrincipal UserPrincipal principal) {
 
         return ResponseEntity.ok(ApiResponse.success(evidenceAnalyticsService.byChild(orgId(principal), from, to)));
+    }
+
+    @Operation(summary = "Excel workbook of all analytics for the window — per therapist, per child, per session, with charts")
+    @PreAuthorize("hasAnyRole('BUSINESS_OWNER', 'CLINIC_HEAD', 'OFFICE_ADMIN')")
+    @GetMapping("/export")
+    public ResponseEntity<byte[]> export(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @AuthenticationPrincipal UserPrincipal principal) {
+
+        byte[] file = exportService.export(orgId(principal), from, to);
+        return ResponseEntity.ok()
+                .header("Content-Disposition", "attachment; filename=\"analytics-" + from + "-to-" + to + ".xlsx\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(file);
     }
 
     @Operation(summary = "One row per therapist — cases/activities assigned, activities created, sessions cancelled, IEP plans")

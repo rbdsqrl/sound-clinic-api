@@ -86,6 +86,14 @@ public class AttendanceController {
         return ResponseEntity.ok(ApiResponse.success(attendanceService.getToday(principal)));
     }
 
+    @Operation(summary = "The caller's latest earlier day that was never checked out, or null — drives the missed-check-out warning")
+    @GetMapping("/pending-checkout")
+    @PreAuthorize("hasAnyRole('BUSINESS_OWNER', 'CLINIC_HEAD', 'THERAPIST', 'PATIENT', 'OFFICE_ADMIN')")
+    public ResponseEntity<ApiResponse<AttendanceResponse>> pendingCheckout(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.success(attendanceService.getPendingCheckout(principal)));
+    }
+
     @Operation(summary = "List caller's own attendance history")
     @GetMapping("/my")
     @PreAuthorize("hasAnyRole('BUSINESS_OWNER', 'CLINIC_HEAD', 'THERAPIST', 'PATIENT', 'OFFICE_ADMIN')")

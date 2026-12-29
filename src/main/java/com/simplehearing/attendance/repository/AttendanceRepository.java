@@ -15,6 +15,10 @@ public interface AttendanceRepository extends JpaRepository<Attendance, UUID> {
 
     Optional<Attendance> findByUserIdAndAttendanceDateAndStatus(UUID userId, LocalDate date, AttendanceStatus status);
 
+    /** The latest earlier-day record still CHECKED_IN — i.e. the person never checked out. */
+    Optional<Attendance> findFirstByUserIdAndStatusAndAttendanceDateBeforeOrderByAttendanceDateDesc(
+            UUID userId, AttendanceStatus status, LocalDate date);
+
     List<Attendance> findByOrgIdAndAttendanceDateOrderByCheckInTimeDesc(UUID orgId, LocalDate date);
 
     List<Attendance> findByUserIdOrderByAttendanceDateDesc(UUID userId);
