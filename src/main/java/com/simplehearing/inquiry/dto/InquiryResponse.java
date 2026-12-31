@@ -28,9 +28,15 @@ public record InquiryResponse(
         InquiryLostReason lostReason,
         Instant createdAt,
         Instant updatedAt,
-        Instant closedAt
+        Instant closedAt,
+        /** Newest activity-timeline entry. Filled in by the list endpoint only. */
+        Instant lastActivityAt
 ) {
     public static InquiryResponse from(Inquiry inquiry) {
+        return from(inquiry, null);
+    }
+
+    public static InquiryResponse from(Inquiry inquiry, Instant lastActivityAt) {
         return new InquiryResponse(
                 inquiry.getId(),
                 inquiry.getOrgId(),
@@ -49,7 +55,8 @@ public record InquiryResponse(
                 inquiry.getLostReason(),
                 inquiry.getCreatedAt(),
                 inquiry.getUpdatedAt(),
-                inquiry.getClosedAt()
+                inquiry.getClosedAt(),
+                lastActivityAt
         );
     }
 }

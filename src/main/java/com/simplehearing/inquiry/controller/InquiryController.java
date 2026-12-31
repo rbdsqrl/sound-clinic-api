@@ -306,8 +306,14 @@ public class InquiryController {
                     : inquiryRepository.findAllByOrderByCreatedAtDesc();
         }
 
+        Map<UUID, Instant> lastActivity = new HashMap<>();
+        if (!inquiries.isEmpty()) {
+            inquiryLogRepository.lastLogByInquiryIdIn(inquiries.stream().map(Inquiry::getId).toList())
+                    .forEach(r -> lastActivity.put(r.getItemId(), r.getLastAt()));
+        }
+
         return ResponseEntity.ok(ApiResponse.success(
-                inquiries.stream().map(InquiryResponse::from).toList()));
+                inquiries.stream().map(i -> InquiryResponse.from(i, lastActivity.get(i.getId()))).toList()));
     }
 
     // ── The caller's own appointments (dashboard + calendar badge) ────────────
